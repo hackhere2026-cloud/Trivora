@@ -4,7 +4,25 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "./db";
 import { ApiError } from "./auth";
+import { challenges as defaultChallenges } from "./content";
 import { safeUrl, submissionLocked } from "./rules";
+import { DatasetTeam, findDatasetTeam } from "./dataset";
+
+/** Ensures a default Challenge document exists in MongoDB before linking teams. */
+export async function ensureChallengeInDb(challengeId: string | null) {
+  if (!challengeId) return null;
+  const existing = await db.challenge.findUnique({
+    where: { id: challengeId },
+  });
+  if (existing) return existing;
+  const def = defaultChallenges.find((c) => c.id === challengeId);
+  if (!def) return null;
+  return db.challenge.upsert({
+    where: { id: def.id },
+    create: { ...def, details: def.details as Prisma.InputJsonValue },
+    update: {},
+  });
+}
 
 const str = z.string().trim().min(1).max(200);
 
@@ -75,18 +93,26 @@ export function serializeFinalTeam(
   const sortedMembers = [...t.members].sort((a, b) =>
     a.userId === t.leaderId ? -1 : b.userId === t.leaderId ? 1 : 0,
   );
+  const ds = findDatasetTeam(t.id);
+  const nonLeadMembers = sortedMembers.filter((m) => m.userId !== t.leaderId);
+  const canSeeChallenge = includeSecrets || t.trackRevealed;
 
   return {
     id: t.id,
     name: t.name,
     ...(includeSecrets ? { passcode: t.passcode || t.leader.phone } : {}),
-    challengeId: t.challengeId,
-    challenge: t.challenge,
+    challengeId: canSeeChallenge ? t.challengeId : null,
+    challenge: canSeeChallenge ? t.challenge : null,
     trackRevealed: t.trackRevealed,
+    teamSize: t.teamSize || ds?.teamSize || sortedMembers.length || 4,
+    floor: t.floor || ds?.floor || "",
     leaderId: t.leaderId,
-    leaderName: t.leader.name,
+    leaderName: t.leader.name || ds?.leaderName || "",
     leaderEmail: t.leader.email,
     leaderPhone: t.leader.phone,
+    member1: t.member1 || ds?.member1 || nonLeadMembers[0]?.user.name || "",
+    member2: t.member2 || ds?.member2 || nonLeadMembers[1]?.user.name || "",
+    member3: t.member3 || ds?.member3 || nonLeadMembers[2]?.user.name || "",
     members: sortedMembers.map((m) => ({
       id: m.user.id,
       name: m.user.name,
@@ -125,7 +151,7 @@ export async function findTeamByQuery(query: string) {
   const direct = await db.team.findFirst({
     where: {
       OR: [
-        { id: { in: candidates, mode: "insensitive" } },
+        { id: { in: candidates } },
         { name: { equals: trimmed, mode: "insensitive" } },
       ],
     },
@@ -145,23 +171,99 @@ export async function findTeamByQuery(query: string) {
   return null;
 }
 
+/** Provisions or returns a dataset team in MongoDB on demand. */
+export async function ensureDatasetTeamInDb(
+  ds: DatasetTeam,
+): Promise<TeamWithRelations | null> {
+  if (ds.challengeId) await ensureChallengeInDb(ds.challengeId);
+
+  const existing = await db.team.findUnique({
+    where: { id: ds.id },
+    include: teamFullInclude,
+  });
+  if (existing) {
+    if (
+      (ds.challengeId && !existing.challengeId) ||
+      !existing.passcode ||
+      existing.floor !== ds.floor
+    ) {
+      return db.team.update({
+        where: { id: ds.id },
+        data: {
+          passcode: existing.passcode || ds.password,
+          teamSize: ds.teamSize,
+          floor: ds.floor,
+          member1: ds.member1,
+          member2: ds.member2,
+          member3: ds.member3,
+          ...(ds.challengeId && !existing.challengeId
+            ? { challengeId: ds.challengeId }
+            : {}),
+        },
+        include: teamFullInclude,
+      });
+    }
+    return existing;
+  }
+
+  const slug = ds.id.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const leaderEmail = `${slug}@team.trivora.local`;
+  const passwordHash = await hash(randomBytes(24).toString("hex"), 8);
+
+  return db.$transaction(async (tx) => {
+    const leader = await tx.user.upsert({
+      where: { email: leaderEmail },
+      create: {
+        name: ds.leaderName || ds.name,
+        email: leaderEmail,
+        phone: "",
+        passwordHash,
+        registered: true,
+      },
+      update: { name: ds.leaderName || ds.name },
+    });
+
+    await tx.team.upsert({
+      where: { id: ds.id },
+      create: {
+        id: ds.id,
+        name: ds.name,
+        leaderId: leader.id,
+        passcode: ds.password,
+        teamSize: ds.teamSize,
+        floor: ds.floor,
+        member1: ds.member1,
+        member2: ds.member2,
+        member3: ds.member3,
+        challengeId: ds.challengeId,
+      },
+      update: {
+        ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
+      },
+    });
+
+    const rel = await tx.member.findUnique({ where: { userId: leader.id } });
+    if (!rel) {
+      await tx.member.create({ data: { userId: leader.id, teamId: ds.id } });
+    }
+
+    return tx.team.findUnique({
+      where: { id: ds.id },
+      include: teamFullInclude,
+    });
+  });
+}
+
 /** Validates a team passcode against the team's passcode or leader phone number. */
 export function verifyTeamPasscode(team: TeamWithRelations, passcode: string) {
   const input = passcode.trim();
   if (input.length < 4) return false;
-  const inputLower = input.toLowerCase();
+  if (team.passcode && input === team.passcode.trim()) return true;
+
   const inputDigits = normalizeDigits(input);
-
-  const targets = [team.passcode || "", team.leader.phone || ""]
-    .map((v) => v.trim())
-    .filter((v) => v.length >= 4);
-
-  for (const target of targets) {
-    if (inputLower === target.toLowerCase()) return true;
-    const targetDigits = normalizeDigits(target);
-    if (inputDigits.length >= 6 && targetDigits && inputDigits === targetDigits)
-      return true;
-  }
+  const phoneDigits = normalizeDigits(team.leader.phone || "");
+  if (inputDigits.length >= 6 && phoneDigits && inputDigits === phoneDigits)
+    return true;
   return false;
 }
 
@@ -221,7 +323,6 @@ export async function saveFinalSubmission(
     .trim();
 
   return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${team.id} FOR UPDATE`;
     const old = await tx.submission.findUnique({ where: { teamId: team.id } });
     if (old && old.status !== "DRAFT")
       throw new ApiError(

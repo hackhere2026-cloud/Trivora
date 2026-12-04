@@ -1,7 +1,16 @@
 import { loadEnvConfig } from "@next/env";
 loadEnvConfig(process.cwd());
 import { db } from "../lib/db";
-import { challenges, eventDefaults, faqs, journey } from "../lib/content";
+import {
+  challenges,
+  eventDefaults,
+  faqs,
+  journey,
+  rewardDefaults,
+  timelineDefaults,
+} from "../lib/content";
+import { loadDatasetTeams } from "../lib/dataset";
+import { randomBytes } from "node:crypto";
 import { hash } from "bcryptjs";
 async function main() {
   const initialized = await db.settings.findUnique({ where: { id: "event" } });
@@ -41,54 +50,34 @@ async function main() {
         },
         update: {},
       });
-    for (const [i, title] of [
-      "Registration Opens",
-      "Registration Closes",
-      "Team Formation",
-      "Challenge Selection",
-      "Hackathon Begins",
-      "Build Phase",
-      "Submission Deadline",
-      "Judging",
-      "Final Presentation",
-      "Results",
-      "Certificates",
-    ].entries())
+    for (const [i, t] of timelineDefaults.entries())
       await db.content.upsert({
         where: { id: `timeline-${i}` },
         create: {
           id: `timeline-${i}`,
           kind: "timeline",
-          title,
+          title: t.title,
           data: {
-            date:
-              i === 4 ? eventDefaults.start : i === 6 ? eventDefaults.end : "",
-            description: "Details coming soon",
+            date: t.date,
+            label: t.label,
+            description: t.description,
           },
           order: i,
         },
         update: {},
       });
-    for (const [i, title] of [
-      "Grand Winner",
-      "First Runner-Up",
-      "Second Runner-Up",
-      "Best AI Innovation",
-      "Best Cloud Solution",
-      "Best Social Impact",
-      "Best Technical Implementation",
-      "Best UI/UX",
-      "People’s Choice",
-    ].entries())
+    for (const [i, r] of rewardDefaults.entries())
       await db.content.upsert({
         where: { id: `reward-${i}` },
         create: {
           id: `reward-${i}`,
           kind: "rewards",
-          title,
+          title: r.title,
           data: {
-            description: "Reward details coming soon",
-            amount: "",
+            badge: r.badge,
+            description: r.description,
+            amount: r.amount,
+            featured: r.featured,
             perks: "",
             sponsor: "",
             icon: "trophy",
@@ -114,8 +103,58 @@ async function main() {
       update: {},
     });
   }
+  const datasetTeams = loadDatasetTeams();
+  if (datasetTeams.length) {
+    const defaultHash = await hash(randomBytes(24).toString("hex"), 8);
+    for (const ds of datasetTeams) {
+      const slug = ds.id.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const email = `${slug}@team.trivora.local`;
+      const leader = await db.user.upsert({
+        where: { email },
+        create: {
+          name: ds.leaderName || ds.name,
+          email,
+          phone: "",
+          passwordHash: defaultHash,
+          registered: true,
+        },
+        update: { name: ds.leaderName || ds.name },
+      });
+      await db.team.upsert({
+        where: { id: ds.id },
+        create: {
+          id: ds.id,
+          name: ds.name,
+          leaderId: leader.id,
+          passcode: ds.password,
+          teamSize: ds.teamSize,
+          floor: ds.floor,
+          member1: ds.member1,
+          member2: ds.member2,
+          member3: ds.member3,
+          challengeId: ds.challengeId,
+        },
+        update: {
+          name: ds.name,
+          passcode: ds.password,
+          teamSize: ds.teamSize,
+          floor: ds.floor,
+          member1: ds.member1,
+          member2: ds.member2,
+          member3: ds.member3,
+          ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
+        },
+      });
+      const existingMember = await db.member.findUnique({
+        where: { userId: leader.id },
+      });
+      if (!existingMember) {
+        await db.member.create({ data: { userId: leader.id, teamId: ds.id } });
+      }
+    }
+  }
   console.log(
-    "Official event content seeded. No fictional participants, partners, or judges created.",
+    `Official event content seeded (${datasetTeams.length} dataset teams synced).`,
   );
 }
 main().finally(() => db.$disconnect());

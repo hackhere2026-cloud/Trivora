@@ -7,11 +7,11 @@ test("homepage identity and real navigation", async ({ page }) => {
   await page.getByRole("link", { name: "Explore TRIVORA" }).click();
   await expect(page).toHaveURL(/#about/);
   await page.goto("/challenges");
-  await page.getByRole("button", { name: "Cloud", exact: true }).click();
-  await expect(page.locator(".challenge-card")).toHaveCount(3);
+  await page.getByRole("button", { name: "AI × Cloud", exact: true }).click();
+  await expect(page.locator(".challenge-card")).toHaveCount(1);
   await page.locator(".challenge-card").first().click();
   await expect(
-    page.getByRole("heading", { name: "Cloud requirements" }),
+    page.getByText("Cloud Requirements", { exact: true }),
   ).toBeVisible();
 });
 test("FAQ supports expansion and mobile navigation", async ({ page }) => {

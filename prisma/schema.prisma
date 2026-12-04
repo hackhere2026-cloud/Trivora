@@ -2,11 +2,11 @@ generator client {
   provider = "prisma-client-js"
 }
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
   url = env("DATABASE_URL")
 }
 model User {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   name String
   email String @unique
   phone String
@@ -28,14 +28,14 @@ model User {
   @@index([role, createdAt])
 }
 model Session {
-  id String @id
+  id String @id @map("_id")
   userId String
   user User @relation(fields:[userId], references:[id], onDelete:Cascade)
   expiresAt DateTime
   @@index([expiresAt])
 }
 model Token {
-  id String @id
+  id String @id @map("_id")
   userId String
   user User @relation(fields:[userId], references:[id], onDelete:Cascade)
   type String
@@ -43,7 +43,7 @@ model Token {
   @@index([expiresAt])
 }
 model Team {
-  id String @id
+  id String @id @map("_id")
   name String
   leaderId String
   leader User @relation(fields:[leaderId], references:[id])
@@ -51,6 +51,11 @@ model Team {
   challenge Challenge? @relation(fields:[challengeId], references:[id])
   passcode String?
   trackRevealed Boolean @default(false)
+  teamSize Int @default(4)
+  floor String @default("")
+  member1 String @default("")
+  member2 String @default("")
+  member3 String @default("")
   members Member[]
   invitations Invitation[]
   submission Submission?
@@ -58,7 +63,7 @@ model Team {
   @@index([challengeId])
 }
 model Member {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   userId String @unique
   user User @relation(fields:[userId], references:[id], onDelete:Cascade)
   teamId String
@@ -66,7 +71,7 @@ model Member {
   @@index([teamId])
 }
 model Invitation {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   email String
   userId String?
   user User? @relation(fields:[userId], references:[id])
@@ -78,7 +83,7 @@ model Invitation {
   @@index([email, status])
 }
 model Challenge {
-  id String @id
+  id String @id @map("_id")
   name String
   subtitle String
   description String
@@ -89,7 +94,7 @@ model Challenge {
   teams Team[]
 }
 model Submission {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   teamId String @unique
   team Team @relation(fields:[teamId], references:[id])
   name String
@@ -106,7 +111,7 @@ model Submission {
   @@index([published])
 }
 model SubmissionVersion {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   submissionId String
   submission Submission @relation(fields:[submissionId], references:[id], onDelete:Cascade)
   data Json
@@ -114,7 +119,7 @@ model SubmissionVersion {
   @@index([submissionId])
 }
 model Person {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   type String
   name String
   data Json
@@ -122,7 +127,7 @@ model Person {
   @@index([type])
 }
 model MentorSlot {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   mentorId String
   mentor Person @relation(fields:[mentorId], references:[id], onDelete:Cascade)
   start DateTime
@@ -131,7 +136,7 @@ model MentorSlot {
   @@index([start])
 }
 model Booking {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   slotId String @unique
   slot MentorSlot @relation(fields:[slotId], references:[id], onDelete:Cascade)
   userId String
@@ -139,7 +144,7 @@ model Booking {
   @@index([userId])
 }
 model Assignment {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   judgeId String
   judge User @relation(fields:[judgeId], references:[id])
   submissionId String
@@ -147,7 +152,7 @@ model Assignment {
   @@unique([judgeId, submissionId])
 }
 model Evaluation {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   judgeId String
   judge User @relation(fields:[judgeId], references:[id])
   submissionId String
@@ -159,7 +164,7 @@ model Evaluation {
   @@unique([judgeId, submissionId])
 }
 model Content {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   kind String
   title String
   data Json
@@ -169,7 +174,7 @@ model Content {
   @@index([kind, enabled, order])
 }
 model Certificate {
-  id String @id
+  id String @id @map("_id")
   userId String
   user User @relation(fields:[userId], references:[id])
   type String
@@ -178,11 +183,11 @@ model Certificate {
   @@index([userId])
 }
 model Settings {
-  id String @id @default("event")
+  id String @id @default("event") @map("_id")
   data Json
 }
 model AuditLog {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   actorId String
   action String
   target String
@@ -190,13 +195,13 @@ model AuditLog {
   @@index([createdAt])
 }
 model RateLimit {
-  key String @id
+  key String @id @map("_id")
   count Int @default(1)
   resetAt DateTime
   @@index([resetAt])
 }
 model EmailJob {
-  id String @id @default(cuid())
+  id String @id @default(cuid()) @map("_id")
   to String
   subject String
   text String

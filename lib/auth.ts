@@ -1,10 +1,19 @@
 import { cookies } from "next/headers";
+import type { NextRequest } from "next/server";
 import { randomBytes, createHash } from "node:crypto";
-import { db } from "./db";
+import { db, hasDatabase } from "./db";
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
+export function isHttpsRequest(req: NextRequest): boolean {
+  const fwd = req.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  return fwd === "https" || req.nextUrl.protocol === "https:";
+}
 export async function currentUser() {
-  if (!process.env.DATABASE_URL) return null;
+  if (!hasDatabase()) return null;
   const token = (await cookies()).get("trivora_session")?.value;
   if (!token) return null;
   const session = await db.session.findUnique({
@@ -13,7 +22,7 @@ export async function currentUser() {
   });
   return session && session.expiresAt > new Date() ? session.user : null;
 }
-export async function createSession(userId: string) {
+export async function createSession(userId: string, secureCookie?: boolean) {
   const token = randomBytes(32).toString("hex");
   await db.session.create({
     data: {
@@ -22,20 +31,38 @@ export async function createSession(userId: string) {
       expiresAt: new Date(Date.now() + 7 * 86400000),
     },
   });
+  const secure =
+    typeof secureCookie === "boolean"
+      ? secureCookie
+      : process.env.NODE_ENV === "production" &&
+        !String(process.env.APP_URL || "").startsWith("http://localhost");
   (await cookies()).set("trivora_session", token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: 7 * 86400,
   });
 }
 export async function rateLimit(key: string, limit = 10) {
-  const rows = await db.$queryRaw<
-    { count: number }[]
-  >`INSERT INTO "RateLimit" (key,count,"resetAt") VALUES (${key},1,NOW()+INTERVAL '15 minutes') ON CONFLICT (key) DO UPDATE SET count=CASE WHEN "RateLimit"."resetAt" < NOW() THEN 1 ELSE "RateLimit".count+1 END, "resetAt"=CASE WHEN "RateLimit"."resetAt" < NOW() THEN NOW()+INTERVAL '15 minutes' ELSE "RateLimit"."resetAt" END RETURNING count`;
-  const row = rows[0];
-  if (row.count > limit)
+  const now = new Date();
+  const nextReset = new Date(now.getTime() + 15 * 60000);
+  const existing = await db.rateLimit.findUnique({ where: { key } });
+  let count = 1;
+  if (!existing || existing.resetAt < now) {
+    await db.rateLimit.upsert({
+      where: { key },
+      create: { key, count: 1, resetAt: nextReset },
+      update: { count: 1, resetAt: nextReset },
+    });
+  } else {
+    const updated = await db.rateLimit.update({
+      where: { key },
+      data: { count: { increment: 1 } },
+    });
+    count = updated.count;
+  }
+  if (count > limit)
     throw new ApiError(
       429,
       "Too many attempts. Please try again in 15 minutes.",

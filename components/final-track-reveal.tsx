@@ -1,16 +1,16 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
 import {
-  ArrowUpRight,
   CheckCircle2,
   Cpu,
   Cloud,
+  Download,
   Layers,
+  Lock,
+  Shuffle,
   Sparkles,
-  Terminal,
 } from "lucide-react";
-import { ChallengeData, criteria } from "@/lib/content";
+import { ChallengeData } from "@/lib/content";
 
 type Props = {
   teamId: string;
@@ -21,14 +21,14 @@ type Props = {
   disabled?: boolean;
 };
 
-const STEPS = [
-  "SYNCHRONIZING WITH TRIVORA CORE...",
-  "RESOLVING TRACK PARAMETERS...",
-  "DECRYPTING CHALLENGE BRIEF...",
-  "CHALLENGE CONFIRMED",
+const JUGGLE_STEPS = [
+  "JUGGLING CHALLENGE CARDS...",
+  "VERIFYING TEAM ROSTER SIGNAL...",
+  "MATCHING DATASET ASSIGNMENT...",
+  "REVEALING OFFICIAL PROBLEM STATEMENT",
 ];
 
-function playTone() {
+function playTone(freqStart: number, freqEnd: number, duration = 0.35) {
   try {
     if (
       typeof window === "undefined" ||
@@ -44,14 +44,20 @@ function playTone() {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(240, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(720, ctx.currentTime + 0.35);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.frequency.setValueAtTime(freqStart, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(
+      freqEnd,
+      ctx.currentTime + duration,
+    );
+    gain.gain.setValueAtTime(0.07, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(
+      0.001,
+      ctx.currentTime + duration + 0.08,
+    );
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.45);
+    osc.stop(ctx.currentTime + duration + 0.08);
   } catch {
     // Audio feedback is optional.
   }
@@ -60,128 +66,148 @@ function playTone() {
 export function FinalTrackReveal({
   teamId,
   challenge,
-  challenges,
   revealed,
   onReveal,
   disabled = false,
 }: Props) {
-  const [collapsing, setCollapsing] = useState(false);
-  const [pickedNode, setPickedNode] = useState<"ALPHA" | "BETA" | null>(null);
+  const [juggling, setJuggling] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
 
-  const resolved = challenge || challenges[0] || null;
+  const resolved = challenge || null;
   const details = (resolved?.details || {}) as Record<string, unknown>;
 
-  async function triggerCollapse(node: "ALPHA" | "BETA") {
-    if (collapsing || revealed || disabled) return;
-    setPickedNode(node);
-    setCollapsing(true);
+  async function triggerJuggleReveal() {
+    if (juggling || revealed || disabled) return;
+    setJuggling(true);
     setStepIndex(0);
-    playTone();
+    playTone(220, 520, 0.32);
 
     const reduced =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const stepMs = reduced ? 60 : 320;
+    const stepMs = reduced ? 60 : 540;
 
-    for (let i = 1; i < STEPS.length; i++) {
+    for (let i = 1; i < JUGGLE_STEPS.length; i++) {
       await new Promise((r) => setTimeout(r, stepMs));
       setStepIndex(i);
     }
 
+    if (!reduced) {
+      await new Promise((r) => setTimeout(r, 340));
+    }
+
+    playTone(440, 880, 0.28);
+
     try {
-      await onReveal(resolved?.id);
+      await onReveal();
     } finally {
-      setCollapsing(false);
+      setJuggling(false);
     }
   }
 
   if (!revealed) {
+    const progressPct = ((stepIndex + 1) / JUGGLE_STEPS.length) * 100;
+    const cards = [
+      {
+        slot: "left" as const,
+        indexLabel: "CARD // 01",
+      },
+      {
+        slot: "right" as const,
+        indexLabel: "CARD // 02",
+      },
+    ];
+
     return (
       <section className="panel final-reveal-panel">
         <div className="panel-heading">
           <div>
             <span className="mini-label">
-              02 // CHALLENGE SIGNAL COLLAPSE · {teamId}
+              02 // TRIVORA CHALLENGE · {teamId}
             </span>
             <h3 style={{ marginTop: 8 }}>
-              Reveal your official TRIVORA challenge brief
+              Reveal your official TRIVORA challenge
             </h3>
           </div>
           <span className="pill">
-            {collapsing ? "DECRYPTING" : "UNREVEALED STATE"}
+            {juggling ? "JUGGLING CARDS" : "SEALED ASSIGNMENT"}
           </span>
         </div>
-        <p className="muted" style={{ maxWidth: 680 }}>
-          {resolved
-            ? "Your team’s assigned track is held in a sealed signal state. Select either computational node below to collapse and unlock your official problem statement, AI & Cloud criteria, and evaluation rubric."
-            : "Your organizer has not assigned a track yet. Select a node below to initialize your challenge brief."}
+
+        <p className="muted" style={{ maxWidth: 720 }}>
+          Your challenge brief is sealed behind two mystery cards. Click{" "}
+          <strong>Reveal</strong> below to juggle the cards and unlock the
+          problem statement assigned to <strong>{teamId}</strong>.
         </p>
 
-        {collapsing ? (
-          <div className="final-decrypt-stage" role="status">
-            <Terminal size={22} className="accent" />
-            <strong>
-              NODE {pickedNode} · {STEPS[stepIndex]}
-            </strong>
-            <div className="final-decrypt-bar">
-              <span
-                style={{
-                  width: `${((stepIndex + 1) / STEPS.length) * 100}%`,
-                }}
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="final-node-grid">
-            {(["ALPHA", "BETA"] as const).map((node, idx) => (
-              <button
-                key={node}
-                type="button"
-                disabled={disabled}
-                onClick={() => triggerCollapse(node)}
-                className="final-node-card"
+        <div className={"final-juggle-stage" + (juggling ? " is-juggling" : "")}>
+          <div className="final-juggle-grid">
+            {cards.map(({ slot, indexLabel }) => (
+              <div
+                key={slot}
+                className={
+                  "final-node-card final-juggle-card final-blind-card " +
+                  (slot === "left"
+                    ? "juggle-left node-alpha"
+                    : "juggle-right node-beta") +
+                  (juggling ? " active" : "")
+                }
+                aria-hidden="true"
               >
                 <div className="card-top">
-                  <span>NODE // 0{idx + 1}</span>
-                  <Sparkles size={16} />
+                  <span>{indexLabel}</span>
+                  <span className="final-juggle-tag">
+                    {juggling ? "SHUFFLING" : "SEALED"}
+                  </span>
                 </div>
-                <div className="final-node-icon">
-                  {idx === 0 ? <Cpu size={24} /> : <Cloud size={24} />}
+                <div className="final-blind-center">
+                  <div className="final-node-icon final-blind-emblem">
+                    {juggling ? <Shuffle size={28} /> : <Lock size={28} />}
+                  </div>
+                  <div className="final-blind-bars">
+                    <span />
+                    <span />
+                  </div>
                 </div>
-                <strong>SIGNAL // {node}</strong>
-                <p>
-                  {idx === 0
-                    ? "Collapse primary AI × Cloud synthesis node to inspect your assigned track."
-                    : "Collapse distributed frontier node to decrypt your challenge brief."}
-                </p>
-                <span className="final-node-cta">
-                  Unlock brief <ArrowUpRight size={14} />
-                </span>
-              </button>
+              </div>
             ))}
           </div>
-        )}
+
+          {juggling ? (
+            <div className="final-decrypt-stage" role="status" aria-live="polite">
+              <div className="final-juggle-status-row">
+                <Shuffle size={18} className="accent final-spin-icon" />
+                <strong>{JUGGLE_STEPS[stepIndex]}</strong>
+              </div>
+              <div className="final-decrypt-bar">
+                <span style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          ) : (
+            <div className="final-juggle-actions">
+              <button
+                type="button"
+                className="cta primary final-reveal-big-btn"
+                disabled={disabled}
+                onClick={triggerJuggleReveal}
+              >
+                <Sparkles size={20} /> Reveal
+              </button>
+            </div>
+          )}
+        </div>
       </section>
     );
   }
 
   return (
-    <section className="panel final-reveal-panel revealed">
+    <section className="panel final-reveal-panel revealed final-reveal-enter">
       <div className="panel-heading">
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <span className="final-badge-ok">
-            <CheckCircle2 size={14} /> CHALLENGE REVEALED
+            <CheckCircle2 size={14} /> PROBLEM STATEMENT REVEALED
           </span>
-          {resolved && (
-            <span className="pill">
-              {resolved.category} / {resolved.difficulty}
-            </span>
-          )}
         </div>
-        {resolved && (
-          <Link href={"/challenges/" + resolved.id}>Full track brief ↗</Link>
-        )}
       </div>
 
       {resolved ? (
@@ -189,11 +215,21 @@ export function FinalTrackReveal({
           <div className="final-track-head">
             <div>
               <span className="mini-label">
-                TRV / {String(details.number || "01").padStart(2, "0")}
+                ASSIGNED CHALLENGE · {teamId} · TRV /{" "}
+                {String(details.number || "01").padStart(2, "0")}
               </span>
               <h2>{resolved.name}</h2>
               <p className="final-track-subtitle">{resolved.subtitle}</p>
             </div>
+            {(resolved.id === "echo" || resolved.id === "sentinel") && (
+              <a
+                href={"/api/problem-statement/" + resolved.id}
+                download={resolved.name + ".pdf"}
+                className="cta primary final-pdf-download-btn"
+              >
+                <Download size={17} /> Download {resolved.name} PDF
+              </a>
+            )}
           </div>
 
           <div className="final-brief-grid">
@@ -207,30 +243,23 @@ export function FinalTrackReveal({
               <span className="mini-label">
                 <Sparkles size={13} /> EXPECTED OUTCOME
               </span>
-              <p>{String(details.outcome || "Working prototype & live demo.")}</p>
+              <p>
+                {String(details.outcome || "Working prototype & live demo.")}
+              </p>
             </div>
             <div className="final-brief-card">
               <span className="mini-label">
                 <Cpu size={13} /> AI REQUIREMENTS
               </span>
-              <p>{String(details.ai || "Meaningful generative AI integration.")}</p>
+              <p>
+                {String(details.ai || "Meaningful generative AI integration.")}
+              </p>
             </div>
             <div className="final-brief-card">
               <span className="mini-label">
                 <Cloud size={13} /> CLOUD REQUIREMENTS
               </span>
               <p>{String(details.cloud || "Scalable cloud deployment.")}</p>
-            </div>
-          </div>
-
-          <div className="final-rubric-strip">
-            <span className="mini-label">EVALUATION RUBRIC (100 PTS)</span>
-            <div className="final-rubric-pills">
-              {criteria.map(([label, pts]) => (
-                <span key={label} className="pill">
-                  {label} · {pts}
-                </span>
-              ))}
             </div>
           </div>
         </>

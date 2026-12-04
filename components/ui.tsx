@@ -89,21 +89,15 @@ export function Header() {
         aria-label="Main navigation"
       >
         {[
-          "About",
-          "Challenges",
-          "Timeline",
-          "Rewards",
-          "Mentors",
-          "Judges",
-          "Sponsors",
-          "FAQ",
-        ].map((x) => (
-          <Link
-            onClick={() => setOpen(false)}
-            key={x}
-            href={x === "Register" ? REGISTRATION_URL : "/" + x.toLowerCase()}
-          >
-            {x}
+          ["About", "/about"],
+          ["Challenges", "/challenges"],
+          ["Timeline", "/timeline"],
+          ["Rewards", "/rewards"],
+          ["Sponsors", "/sponsors"],
+          ["FAQ", "/faq"],
+        ].map(([label, href]) => (
+          <Link onClick={() => setOpen(false)} key={label} href={href}>
+            {label}
           </Link>
         ))}
       </nav>
@@ -113,6 +107,9 @@ export function Header() {
             Profile
           </Link>
         )}
+        <Link className="nav-final" href="/final">
+          Final Portal <ArrowUpRight size={14} />
+        </Link>
         <Link
           className="nav-register"
           href={user ? "/dashboard" : REGISTRATION_URL}

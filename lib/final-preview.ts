@@ -1,9 +1,10 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { randomBytes } from "node:crypto";
-import { ApiError, digest } from "./auth";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { ApiError, isHttpsRequest } from "./auth";
 import { challenges, eventDefaults } from "./content";
-import { normalizeDigits, normalizeTeamIdCandidates } from "./final-portal";
+import { hasDatabase } from "./db";
+import { findDatasetTeam, loadDatasetTeams } from "./dataset";
 import { safeUrl } from "./rules";
 
 type PreviewMember = {
@@ -35,10 +36,15 @@ type PreviewTeam = {
   challengeId: string | null;
   challenge: (typeof challenges)[number] | null;
   trackRevealed: boolean;
+  teamSize: number;
+  floor: string;
   leaderId: string;
   leaderName: string;
   leaderEmail: string;
   leaderPhone: string;
+  member1: string;
+  member2: string;
+  member3: string;
   members: PreviewMember[];
   submission: PreviewSubmission | null;
   createdAt: string;
@@ -49,161 +55,169 @@ type PreviewSession = {
   teamId?: string;
   email: string;
   name: string;
+  exp: number;
 };
 
 type PreviewStore = {
   teams: PreviewTeam[];
-  sessions: Map<string, PreviewSession>;
 };
 
-const COOKIE_NAME = "trivora_preview_session";
-const SAMPLE_ADMIN_EMAIL = "admin@trivora.local";
-const SAMPLE_ADMIN_PASSWORD = "Trivora2026!";
+const COOKIE_NAME = "trivora_final_session";
 
-export function isFinalPreviewMode() {
-  return process.env.NODE_ENV === "development" && !process.env.DATABASE_URL;
+function sessionSecret() {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.CRON_SECRET ||
+    "trivora-local-dataset-session"
+  );
+}
+
+export function isDatasetFallbackMode() {
+  return !hasDatabase();
 }
 
 function createInitialTeams(): PreviewTeam[] {
   const now = new Date().toISOString();
-  return [
-    {
-      id: "TRV-2026-001",
-      name: "ASTRANOVA",
-      passcode: "9876543210",
-      challengeId: challenges[0].id,
-      challenge: challenges[0],
+  const dataset = loadDatasetTeams();
+  return dataset.map((ds) => {
+    const slug = ds.id.toLowerCase();
+    const members: PreviewMember[] = [
+      {
+        id: `${slug}-lead`,
+        name: ds.leaderName,
+        email: `${slug}@team.trivora.local`,
+        phone: "",
+        isLeader: true,
+      },
+      ...[ds.member1, ds.member2, ds.member3]
+        .filter(Boolean)
+        .map((name, idx) => ({
+          id: `${slug}-m${idx + 1}`,
+          name,
+          email: `${slug}.m${idx + 1}@team.trivora.local`,
+          phone: "",
+          isLeader: false,
+        })),
+    ];
+
+    const assignedChallenge = ds.challengeId
+      ? challenges.find((c) => c.id === ds.challengeId) || null
+      : null;
+
+    return {
+      id: ds.id,
+      name: ds.name,
+      passcode: ds.password,
+      challengeId: assignedChallenge?.id || null,
+      challenge: assignedChallenge,
       trackRevealed: false,
-      leaderId: "preview-lead-1",
-      leaderName: "Ananya Rao",
-      leaderEmail: "ananya@astranova.dev",
-      leaderPhone: "9876543210",
-      members: [
-        {
-          id: "preview-lead-1",
-          name: "Ananya Rao",
-          email: "ananya@astranova.dev",
-          phone: "9876543210",
-          isLeader: true,
-        },
-        {
-          id: "preview-m-2",
-          name: "Karthik Nair",
-          email: "karthik@astranova.dev",
-          phone: "9876543211",
-          isLeader: false,
-        },
-        {
-          id: "preview-m-3",
-          name: "Meera Krishnan",
-          email: "meera@astranova.dev",
-          phone: "9876543212",
-          isLeader: false,
-        },
-        {
-          id: "preview-m-4",
-          name: "Rohan Verma",
-          email: "rohan@astranova.dev",
-          phone: "9876543213",
-          isLeader: false,
-        },
-      ],
+      teamSize: ds.teamSize,
+      floor: ds.floor,
+      leaderId: `${slug}-lead`,
+      leaderName: ds.leaderName,
+      leaderEmail: `${slug}@team.trivora.local`,
+      leaderPhone: "",
+      member1: ds.member1,
+      member2: ds.member2,
+      member3: ds.member3,
+      members,
       submission: null,
       createdAt: now,
-    },
-    {
-      id: "TRV-2026-002",
-      name: "ORBITAL",
-      passcode: "9123456780",
-      challengeId: challenges[5].id,
-      challenge: challenges[5],
-      trackRevealed: true,
-      leaderId: "preview-lead-2",
-      leaderName: "Vikram Menon",
-      leaderEmail: "vikram@orbital.dev",
-      leaderPhone: "9123456780",
-      members: [
-        {
-          id: "preview-lead-2",
-          name: "Vikram Menon",
-          email: "vikram@orbital.dev",
-          phone: "9123456780",
-          isLeader: true,
-        },
-        {
-          id: "preview-m-5",
-          name: "Diya Sharma",
-          email: "diya@orbital.dev",
-          phone: "9123456781",
-          isLeader: false,
-        },
-      ],
-      submission: {
-        id: "preview-sub-2",
-        name: "SwarmOps Mesh",
-        description:
-          "Multi-agent incident response orchestrator on cloud workers.",
-        status: "SUBMITTED",
-        published: false,
-        gitRepoUrl: "https://github.com/hackhere-sample/swarmops-mesh",
-        presentationUrl: "https://docs.google.com/presentation/d/sample-deck",
-        demoVideoUrl: "https://example.com/demo",
-        updatedAt: now,
-        avgScore: 91,
-        evaluationCount: 2,
-      },
-      createdAt: now,
-    },
-  ];
+    };
+  });
 }
 
 function getStore(): PreviewStore {
-  const g = globalThis as unknown as { __trivoraFinalPreview?: PreviewStore };
-  if (!g.__trivoraFinalPreview) {
-    g.__trivoraFinalPreview = {
+  const g = globalThis as unknown as { __trivoraFinalDatasetStore?: PreviewStore };
+  if (!g.__trivoraFinalDatasetStore) {
+    g.__trivoraFinalDatasetStore = {
       teams: createInitialTeams(),
-      sessions: new Map(),
     };
+  } else {
+    for (const team of g.__trivoraFinalDatasetStore.teams) {
+      if (!team.challengeId) {
+        const ds = findDatasetTeam(team.id);
+        const assigned = ds?.challengeId
+          ? challenges.find((c) => c.id === ds.challengeId) || null
+          : null;
+        if (assigned) {
+          team.challengeId = assigned.id;
+          team.challenge = assigned;
+        }
+      }
+    }
   }
-  return g.__trivoraFinalPreview;
+  return g.__trivoraFinalDatasetStore;
 }
 
 function stripTeamSecrets(team: PreviewTeam) {
   const { passcode: _passcode, ...rest } = team;
+  if (!rest.trackRevealed) {
+    return {
+      ...rest,
+      challengeId: null,
+      challenge: null,
+    };
+  }
   return rest;
 }
 
-async function getSession(): Promise<PreviewSession | null> {
-  const token = (await cookies()).get(COOKIE_NAME)?.value;
-  if (!token) return null;
-  return getStore().sessions.get(digest(token)) || null;
+function signSession(session: PreviewSession): string {
+  const payload = Buffer.from(JSON.stringify(session)).toString("base64url");
+  const sig = createHmac("sha256", sessionSecret())
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
 }
 
-async function setSession(session: PreviewSession) {
-  const token = randomBytes(24).toString("hex");
-  getStore().sessions.set(digest(token), session);
-  (await cookies()).set(COOKIE_NAME, token, {
+function verifySessionCookie(raw: string | undefined): PreviewSession | null {
+  if (!raw || !raw.includes(".")) return null;
+  const [payload, sig] = raw.split(".", 2);
+  const expected = createHmac("sha256", sessionSecret())
+    .update(payload)
+    .digest("base64url");
+  if (
+    Buffer.byteLength(sig) !== Buffer.byteLength(expected) ||
+    !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))
+  )
+    return null;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf-8"),
+    ) as PreviewSession;
+    if (!parsed || parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function getSession(): Promise<PreviewSession | null> {
+  const raw = (await cookies()).get(COOKIE_NAME)?.value;
+  return verifySessionCookie(raw);
+}
+
+async function setSession(
+  session: Omit<PreviewSession, "exp">,
+  secureCookie = false,
+) {
+  const full: PreviewSession = { ...session, exp: Date.now() + 86400000 };
+  (await cookies()).set(COOKIE_NAME, signSession(full), {
     httpOnly: true,
+    secure: secureCookie,
     sameSite: "lax",
     path: "/",
     maxAge: 86400,
   });
 }
 
-function findPreviewTeam(query: string) {
-  const trimmed = query.trim();
-  const candidates = normalizeTeamIdCandidates(trimmed);
-  const queryDigits = normalizeDigits(trimmed);
-  return getStore().teams.find(
-    (t) =>
-      candidates.includes(t.id.toLowerCase()) ||
-      t.name.toLowerCase() === trimmed.toLowerCase() ||
-      (queryDigits.length >= 7 &&
-        normalizeDigits(t.leaderPhone) === queryDigits),
-  );
+function findDatasetStoreTeam(query: string) {
+  const clean = query.trim().toUpperCase();
+  if (!clean) return undefined;
+  return getStore().teams.find((t) => t.id === clean);
 }
 
-export async function handleFinalPreviewRequest(
+export async function handleFinalDatasetRequest(
   req: NextRequest,
   route: string,
   b: Record<string, unknown>,
@@ -219,7 +233,7 @@ export async function handleFinalPreviewRequest(
         isAdmin: false,
         team: null,
         settings: eventDefaults,
-        previewMode: true,
+        datasetMode: true,
       });
     const team =
       session.role === "TEAM" && session.teamId
@@ -227,7 +241,7 @@ export async function handleFinalPreviewRequest(
         : null;
     return NextResponse.json({
       user: {
-        id: session.teamId || "preview-admin",
+        id: session.teamId || "dataset-admin",
         name: session.name,
         email: session.email,
         role: session.role === "ADMIN" ? "ADMIN" : "PARTICIPANT",
@@ -235,40 +249,34 @@ export async function handleFinalPreviewRequest(
       isAdmin: session.role === "ADMIN",
       team: team ? stripTeamSecrets(team) : null,
       settings: eventDefaults,
-      previewMode: true,
+      datasetMode: true,
     });
   }
 
   if (route === "auth/logout" && !isGet) {
-    const token = (await cookies()).get(COOKIE_NAME)?.value;
-    if (token) store.sessions.delete(digest(token));
     (await cookies()).delete(COOKIE_NAME);
     return NextResponse.json({ ok: true });
   }
 
   if (route === "final/auth/team" && !isGet) {
     const teamId = String(b.teamId || "");
-    const passcode = String(b.passcode || "").trim();
-    const team = findPreviewTeam(teamId);
-    const digitsInput = normalizeDigits(passcode);
-    const valid =
-      team &&
-      passcode.length >= 4 &&
-      (passcode.toLowerCase() === team.passcode.toLowerCase() ||
-        (digitsInput.length >= 6 &&
-          digitsInput === normalizeDigits(team.leaderPhone)));
-    if (!team || !valid)
-      throw new ApiError(401, "Invalid Team ID or Passcode.");
-    await setSession({
-      role: "TEAM",
-      teamId: team.id,
-      email: team.leaderEmail,
-      name: team.leaderName,
-    });
+    const password = String(b.passcode || "").trim();
+    const team = findDatasetStoreTeam(teamId);
+    if (!team || !password || password !== team.passcode)
+      throw new ApiError(401, "Invalid Team ID or Password.");
+    await setSession(
+      {
+        role: "TEAM",
+        teamId: team.id,
+        email: team.leaderEmail,
+        name: team.leaderName || team.name,
+      },
+      isHttpsRequest(req),
+    );
     return NextResponse.json({
       isAdmin: false,
       team: stripTeamSecrets(team),
-      previewMode: true,
+      datasetMode: true,
     });
   }
 
@@ -277,22 +285,36 @@ export async function handleFinalPreviewRequest(
       .trim()
       .toLowerCase();
     const password = String(b.password || "");
-    if (email !== SAMPLE_ADMIN_EMAIL || password !== SAMPLE_ADMIN_PASSWORD)
+    const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    const envPass = process.env.ADMIN_PASSWORD;
+    const validEnv = Boolean(
+      envEmail && envPass && email === envEmail && password === envPass,
+    );
+    const validDev =
+      process.env.NODE_ENV === "development" &&
+      email === "admin@trivora.local" &&
+      password === "Trivora2026!";
+
+    if (!validEnv && !validDev)
       throw new ApiError(401, "Invalid administrator credentials.");
-    await setSession({
-      role: "ADMIN",
-      email: SAMPLE_ADMIN_EMAIL,
-      name: "TRIVORA Organizer",
-    });
+
+    await setSession(
+      {
+        role: "ADMIN",
+        email,
+        name: "TRIVORA Organizer",
+      },
+      isHttpsRequest(req),
+    );
     return NextResponse.json({
       isAdmin: true,
       user: {
-        id: "preview-admin",
+        id: "dataset-admin",
         name: "TRIVORA Organizer",
-        email: SAMPLE_ADMIN_EMAIL,
+        email,
         role: "ADMIN",
       },
-      previewMode: true,
+      datasetMode: true,
     });
   }
 
@@ -301,8 +323,25 @@ export async function handleFinalPreviewRequest(
   if (route === "final/reveal" && !isGet) {
     const team = store.teams.find((t) => t.id === session.teamId);
     if (!team) throw new ApiError(400, "Team session not found.");
-    if (!team.challenge && typeof b.challengeId === "string") {
-      const ch = challenges.find((c) => c.id === b.challengeId) || challenges[0];
+    const ds = findDatasetTeam(team.id);
+    const datasetChallenge = ds?.challengeId
+      ? challenges.find((c) => c.id === ds.challengeId)
+      : undefined;
+    if (datasetChallenge) {
+      team.challengeId = datasetChallenge.id;
+      team.challenge = datasetChallenge;
+    } else if (!team.challenge) {
+      const requested =
+        typeof b.challengeId === "string"
+          ? challenges.find((c) => c.id === b.challengeId)
+          : undefined;
+      const fallbackIdx =
+        Math.abs(
+          team.id
+            .split("")
+            .reduce((acc, ch) => acc + ch.charCodeAt(0), 0),
+        ) % challenges.length;
+      const ch = requested || challenges[fallbackIdx];
       team.challengeId = ch.id;
       team.challenge = ch;
     }
@@ -334,7 +373,7 @@ export async function handleFinalPreviewRequest(
         "A GitHub / Git repository URL is required before locking final submission.",
       );
     team.submission = {
-      id: team.submission?.id || `preview-sub-${team.id}`,
+      id: team.submission?.id || `sub-${team.id}`,
       name: String(b.projectName || `${team.name} — Final Sprint`).trim(),
       description: String(
         b.summary || "Final sprint submission recorded via TRIVORA Final Portal.",
@@ -383,15 +422,16 @@ export async function handleFinalPreviewRequest(
       existing.challenge = challenge;
       if (typeof b.trackRevealed === "boolean")
         existing.trackRevealed = b.trackRevealed;
+      if (typeof b.floor === "string") existing.floor = b.floor;
+      if (typeof b.teamSize === "number") existing.teamSize = b.teamSize;
       existing.leaderName = String(b.leaderName || existing.leaderName);
+      if (typeof b.member1 === "string") existing.member1 = b.member1;
+      if (typeof b.member2 === "string") existing.member2 = b.member2;
+      if (typeof b.member3 === "string") existing.member3 = b.member3;
       existing.leaderPhone = String(b.leaderPhone || existing.leaderPhone);
-      if (existing.members[0]) {
-        existing.members[0].name = existing.leaderName;
-        existing.members[0].phone = existing.leaderPhone;
-      }
       if (b.status || gitRepoUrl || presentationUrl || demoVideoUrl || existing.submission) {
         existing.submission = {
-          id: existing.submission?.id || `preview-sub-${id}`,
+          id: existing.submission?.id || `sub-${id}`,
           name: existing.submission?.name || `${existing.name} — Final Sprint`,
           description: existing.submission?.description || "",
           status: String(b.status || existing.submission?.status || "DRAFT"),
@@ -406,7 +446,7 @@ export async function handleFinalPreviewRequest(
       }
     } else {
       const leaderName = String(b.leaderName || "Team Leader");
-      const leaderPhone = String(b.leaderPhone || "9876543210");
+      const leaderPhone = String(b.leaderPhone || "");
       store.teams.unshift({
         id,
         name: String(b.name || id),
@@ -414,13 +454,18 @@ export async function handleFinalPreviewRequest(
         challengeId,
         challenge,
         trackRevealed: Boolean(b.trackRevealed),
-        leaderId: `preview-lead-${id}`,
+        teamSize: Number(b.teamSize) || 4,
+        floor: String(b.floor || ""),
+        leaderId: `${id.toLowerCase()}-lead`,
         leaderName,
         leaderEmail: `${id.toLowerCase()}@team.trivora.local`,
         leaderPhone,
+        member1: String(b.member1 || ""),
+        member2: String(b.member2 || ""),
+        member3: String(b.member3 || ""),
         members: [
           {
-            id: `preview-lead-${id}`,
+            id: `${id.toLowerCase()}-lead`,
             name: leaderName,
             email: `${id.toLowerCase()}@team.trivora.local`,
             phone: leaderPhone,
@@ -430,7 +475,7 @@ export async function handleFinalPreviewRequest(
         submission:
           gitRepoUrl || presentationUrl || demoVideoUrl
             ? {
-                id: `preview-sub-${id}`,
+                id: `sub-${id}`,
                 name: `${String(b.name || id)} — Final Sprint`,
                 description: "",
                 status: String(b.status || "DRAFT"),
@@ -461,13 +506,13 @@ export async function handleFinalPreviewRequest(
       const id = String(raw.id || "").toUpperCase();
       if (!id) continue;
       const leaderName = String(raw.leaderName || "Team Leader");
-      const leaderPhone = String(raw.leaderPhone || "9876543210");
+      const leaderPhone = String(raw.leaderPhone || "");
       const memberNames = Array.isArray(raw.memberNames)
         ? (raw.memberNames as string[])
         : [];
       const members: PreviewMember[] = [
         {
-          id: `preview-${id}-0`,
+          id: `${id.toLowerCase()}-lead`,
           name: leaderName,
           email: `${id.toLowerCase()}@team.trivora.local`,
           phone: leaderPhone,
@@ -477,7 +522,7 @@ export async function handleFinalPreviewRequest(
           .filter((n) => n && n.toLowerCase() !== leaderName.toLowerCase())
           .slice(0, 3)
           .map((n, i) => ({
-            id: `preview-${id}-${i + 1}`,
+            id: `${id.toLowerCase()}-m${i + 1}`,
             name: n,
             email: `${id.toLowerCase()}.m${i + 1}@team.trivora.local`,
             phone: leaderPhone,
@@ -489,7 +534,10 @@ export async function handleFinalPreviewRequest(
         existing.name = String(raw.name || existing.name);
         existing.leaderName = leaderName;
         existing.leaderPhone = leaderPhone;
-        existing.passcode = String(raw.passcode || leaderPhone);
+        existing.passcode = String(raw.passcode || existing.passcode);
+        existing.member1 = memberNames[0] || existing.member1;
+        existing.member2 = memberNames[1] || existing.member2;
+        existing.member3 = memberNames[2] || existing.member3;
         existing.members = members;
       } else {
         store.teams.push({
@@ -499,10 +547,15 @@ export async function handleFinalPreviewRequest(
           challengeId: null,
           challenge: null,
           trackRevealed: false,
-          leaderId: `preview-${id}-0`,
+          teamSize: Number(raw.teamSize) || members.length,
+          floor: String(raw.floor || ""),
+          leaderId: `${id.toLowerCase()}-lead`,
           leaderName,
           leaderEmail: `${id.toLowerCase()}@team.trivora.local`,
           leaderPhone,
+          member1: memberNames[0] || "",
+          member2: memberNames[1] || "",
+          member3: memberNames[2] || "",
           members,
           submission: null,
           createdAt: new Date().toISOString(),

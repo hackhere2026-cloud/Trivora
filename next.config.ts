@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { REGISTRATION_URL } from "./lib/registration";
 const config: NextConfig = {
   poweredByHeader: false,
+  outputFileTracingIncludes: {
+    "/api/**/*": ["./Dataset/**/*.csv", "./PROBLEM STATEMENT/**/*.pdf"],
+  },
   async redirects() {
     return [
       { source: "/register", destination: REGISTRATION_URL, permanent: false },

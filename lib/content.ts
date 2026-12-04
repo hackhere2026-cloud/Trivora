@@ -18,46 +18,6 @@ const concepts = [
     "Intermediate",
   ],
   [
-    "oracle",
-    "ORACLE",
-    "Predict the Next Problem",
-    "Anticipate emerging problems before they become incidents.",
-    "Generative AI",
-    "Advanced",
-  ],
-  [
-    "mirror",
-    "MIRROR",
-    "Digital Twin for Software",
-    "Model, simulate, and understand complex software systems.",
-    "AI × Cloud",
-    "Advanced",
-  ],
-  [
-    "skybridge",
-    "SKYBRIDGE",
-    "AI-Assisted Cloud Migration",
-    "Build a smarter path from legacy infrastructure to the cloud.",
-    "Cloud",
-    "Intermediate",
-  ],
-  [
-    "elastic",
-    "ELASTIC",
-    "Predictive Cloud Scaling",
-    "Predict demand. Allocate resources. Keep the world running.",
-    "Cloud",
-    "Advanced",
-  ],
-  [
-    "swarm",
-    "SWARM",
-    "Multi-Agent AI Systems",
-    "Orchestrate intelligent agents that solve problems together.",
-    "Generative AI",
-    "Advanced",
-  ],
-  [
     "sentinel",
     "SENTINEL",
     "Autonomous AI Operations",
@@ -65,54 +25,66 @@ const concepts = [
     "AI × Cloud",
     "Advanced",
   ],
-  [
-    "pulse",
-    "PULSE",
-    "City Intelligence",
-    "Make urban data useful for people and the places they call home.",
-    "AI × Cloud",
-    "Intermediate",
-  ],
-  [
-    "carbonmind",
-    "CARBONMIND",
-    "Cloud Sustainability",
-    "Make cloud infrastructure more efficient and environmentally aware.",
-    "Cloud",
-    "Intermediate",
-  ],
-  [
-    "provenance",
-    "PROVENANCE",
-    "Trust & Verification for AI Outputs",
-    "Trace, verify, and explain the information AI generates.",
-    "Generative AI",
-    "Advanced",
-  ],
-  [
-    "codex",
-    "CODEX",
-    "Codebase Intelligence",
-    "Help developers navigate and understand unfamiliar codebases.",
-    "Generative AI",
-    "Intermediate",
-  ],
-  [
-    "legacy",
-    "LEGACY",
-    "AI-Powered Legacy Modernization",
-    "Give established systems a new life with intelligent modernization.",
-    "AI × Cloud",
-    "Intermediate",
-  ],
-  [
-    "trivora",
-    "TRIVORA",
-    "The 24-Hour Adaptive System",
-    "Design an intelligent system that adapts as its environment changes.",
-    "AI × Cloud",
-    "Advanced",
-  ],
+];
+
+export type OfficialSponsor = {
+  id: string;
+  title: string;
+  crop: readonly [number, number, number, number];
+};
+
+export const officialSponsors: OfficialSponsor[] = [
+  { id: "go", title: "GO.", crop: [54, 1217, 132, 78] },
+  { id: "elxon", title: "ELXON", crop: [227, 1217, 93, 78] },
+  { id: "blue-symbol", title: "PARTNER", crop: [378, 1217, 75, 78] },
+  { id: "balviontech", title: "BALVIONTECH", crop: [499, 1217, 219, 78] },
+  { id: "skilltuned", title: "SkillTuned", crop: [748, 1217, 168, 78] },
+  { id: "scidaforest", title: "Scidaforest.", crop: [940, 1217, 148, 78] },
+];
+
+export type SponsorshipTier = {
+  badge: string;
+  title: string;
+  description: string;
+  featured?: boolean;
+  benefits: string[];
+};
+
+export const sponsorshipTiers: SponsorshipTier[] = [
+  {
+    badge: "TITLE PARTNER",
+    title: "Flagship Impact",
+    description:
+      "Lead branding across stage, problem statements, and award ceremony.",
+    featured: true,
+    benefits: [
+      "Co-branded Challenge Track",
+      "Jury Panel Representation",
+      "Direct Talent & Internship Access",
+    ],
+  },
+  {
+    badge: "TRACK PARTNER",
+    title: "Domain Innovation",
+    description:
+      "Support builders in Generative AI or Autonomous Cloud tracks.",
+    benefits: [
+      "API / Cloud Credits Distribution",
+      "Dedicated Technical Mentor Slot",
+      "Poster & Portal Recognition",
+    ],
+  },
+  {
+    badge: "COMMUNITY PARTNER",
+    title: "Ecosystem Support",
+    description:
+      "Empower student builders with workshops, outreach, and perks.",
+    benefits: [
+      "Swag & Developer Perks",
+      "Campus & Social Spotlight",
+      "Official Certificate Mention",
+    ],
+  },
 ];
 export const challenges: ChallengeData[] = concepts.map(
   ([id, name, subtitle, description, category, difficulty], i) => ({
@@ -151,8 +123,8 @@ export const eventDefaults = {
     "A national-level, 24-hour innovation hackathon. For the minds that question. And the hands that build.",
   start: "2026-12-05T09:00:00+05:30",
   end: "2026-12-06T09:00:00+05:30",
-  registrationOpen: "",
-  registrationClose: "",
+  registrationOpen: "2026-10-08T00:00:00+05:30",
+  registrationClose: "2026-12-01T23:59:59+05:30",
   submissionOpen: "2026-12-05T09:00:00+05:30",
   submissionDeadline: "2026-12-06T09:00:00+05:30",
   judgingStart: "",
@@ -226,6 +198,48 @@ export const journey = [
   ["20–22 H", "TEST", "Challenge assumptions. Find the edges."],
   ["22–24 H", "POLISH", "Refine the experience and prepare your story."],
   ["FINAL", "SUBMIT + PRESENT", "Show the world what you built."],
+];
+export const timelineDefaults = [
+  {
+    title: "Registration Opens",
+    date: "2026-10-08T00:00:00+05:30",
+    label: "8 Oct 2026",
+    description: "Team registrations open on Unstop.",
+  },
+  {
+    title: "Registration Closes",
+    date: "2026-12-01T23:59:59+05:30",
+    label: "1 Dec 2026",
+    description: "Final day to register your team.",
+  },
+  {
+    title: "Hackathon Begins",
+    date: "2026-12-05T09:00:00+05:30",
+    label: "5 Dec 2026 · 09:00 IST",
+    description: "24-hour innovation sprint kicks off.",
+  },
+  {
+    title: "Submission Deadline",
+    date: "2026-12-06T09:00:00+05:30",
+    label: "6 Dec 2026 · 09:00 IST",
+    description: "Lock your repository and presentation links.",
+  },
+];
+export const rewardDefaults = [
+  {
+    badge: "ONE OVERALL PRIZE",
+    title: "Overall Winner",
+    amount: "₹30,000",
+    description: "One overall cash prize across both challenges.",
+    featured: true,
+  },
+  {
+    badge: "BEYOND THE HACKATHON",
+    title: "Internship Opportunities",
+    amount: "",
+    description: "Internship opportunities for other participants.",
+    featured: false,
+  },
 ];
 export const criteria = [
   ["Innovation & Originality", 20],

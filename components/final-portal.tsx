@@ -1,6 +1,5 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -28,7 +27,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Twitter,
   Upload,
   UploadCloud,
   User,
@@ -36,7 +34,7 @@ import {
   Video,
 } from "lucide-react";
 import Core from "./core";
-import { Busy, Countdown, Label, Notice, api } from "./ui";
+import { Busy, Label, Notice, api } from "./ui";
 import { PublicData } from "./public";
 import { FinalTrackReveal } from "./final-track-reveal";
 import { ChallengeData } from "@/lib/content";
@@ -71,10 +69,15 @@ export type FinalTeam = {
   challengeId: string | null;
   challenge: ChallengeData | null;
   trackRevealed: boolean;
+  teamSize: number;
+  floor: string;
   leaderId: string;
   leaderName: string;
   leaderEmail: string;
   leaderPhone: string;
+  member1: string;
+  member2: string;
+  member3: string;
   members: FinalMember[];
   submission: FinalSubmission | null;
   createdAt: string;
@@ -110,13 +113,6 @@ const COMMUNITY_HANDLES = [
     note: "Upcoming hackathons & community hub.",
     url: "https://hackhere.in",
     icon: Globe,
-  },
-  {
-    label: "Twitter / X",
-    handle: "@hackhere",
-    note: "Share your sprint with #TRIVORA2026.",
-    url: "https://x.com/hackhere",
-    icon: Twitter,
   },
 ];
 
@@ -191,20 +187,18 @@ function parseImportText(text: string): ImportRow[] {
 
 export function FinalPortal({ data }: { data: PublicData }) {
   const [loading, setLoading] = useState(true);
-  const [previewMode, setPreviewMode] = useState(false);
+  const [datasetMode, setDatasetMode] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [team, setTeam] = useState<FinalTeam | null>(null);
-  const [settings, setSettings] = useState(data.settings);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const loadState = useCallback(async () => {
     try {
       const res = await api("final/state");
-      setPreviewMode(Boolean(res.previewMode));
+      setDatasetMode(Boolean(res.datasetMode || res.previewMode));
       setIsAdmin(Boolean(res.isAdmin));
       setTeam(res.team || null);
-      if (res.settings) setSettings(res.settings);
       setError("");
     } catch (e) {
       if (data.connected) setError((e as Error).message);
@@ -234,17 +228,12 @@ export function FinalPortal({ data }: { data: PublicData }) {
 
   return (
     <main id="main" className="final-shell">
-      {!data.connected && !previewMode && (
+      {!data.connected && !datasetMode && (
         <div className="final-banner">
           <Notice
             message="Database connection is not active on this host. Live authentication and submissions require PostgreSQL."
             error
           />
-        </div>
-      )}
-      {previewMode && (
-        <div className="final-banner">
-          <Notice message="Local development preview mode (in-memory sample data, no PostgreSQL connected)." />
         </div>
       )}
       {error && (
@@ -267,12 +256,12 @@ export function FinalPortal({ data }: { data: PublicData }) {
         />
       ) : team ? (
         team.submission && team.submission.status !== "DRAFT" ? (
-          <LockedReceiptView team={team} onSignOut={signOut} />
+          <LockedReceiptView key={team.id} team={team} onSignOut={signOut} />
         ) : (
           <TeamFinalView
+            key={team.id}
             team={team}
             challenges={data.challenges}
-            settings={settings}
             onTeamUpdate={setTeam}
             onSignOut={signOut}
             setError={setError}
@@ -281,7 +270,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
         )
       ) : (
         <FinalAuthGate
-          canSubmit={data.connected || previewMode}
+          canSubmit={data.connected || datasetMode}
           onSuccess={({ isAdmin: adminFlag, team: nextTeam }) => {
             setError("");
             setIsAdmin(adminFlag);
@@ -399,33 +388,27 @@ function FinalAuthGate({
           <p>
             {mode === "admin"
               ? "Sign in with an administrator or organizer account to manage teams, track reveals, and live submissions."
-              : "Enter your Team ID (or team name) and your Team Lead phone number or team passcode."}
+              : "Sign in with your assigned Team ID and Password to view your team roster, floor assignment, and project submission."}
           </p>
         </div>
 
         <form onSubmit={submit}>
           <label className="field">
-            <span>
-              {mode === "admin" ? "Organizer email" : "Team ID or Name"}
-            </span>
+            <span>{mode === "admin" ? "Organizer email" : "TEAM ID"}</span>
             <input
               type={mode === "admin" ? "email" : "text"}
               required
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
               placeholder={
-                mode === "admin" ? "admin@trivora.in" : "e.g. TRV-2026-A1B2C3D4"
+                mode === "admin" ? "admin@trivora.in" : "Enter Team ID"
               }
               autoComplete={mode === "admin" ? "email" : "username"}
             />
           </label>
 
           <label className="field">
-            <span>
-              {mode === "admin"
-                ? "Password"
-                : "Passcode / Team Lead phone number"}
-            </span>
+            <span>{mode === "admin" ? "Password" : "PASSWORD"}</span>
             <div className="final-password-wrap">
               <input
                 type={showSecret ? "text" : "password"}
@@ -433,7 +416,7 @@ function FinalAuthGate({
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
                 placeholder={
-                  mode === "admin" ? "Your account password" : "e.g. 9876543210"
+                  mode === "admin" ? "Your account password" : "Enter Password"
                 }
                 autoComplete={
                   mode === "admin" ? "current-password" : "off"
@@ -465,20 +448,82 @@ function FinalAuthGate({
             <ArrowUpRight size={16} />
           </button>
         </form>
-
-        <div className="form-bottom">
-          <Link href="/login">Standard account login</Link>
-          <Link href="/dashboard">Participant workspace</Link>
-        </div>
       </div>
     </div>
+  );
+}
+
+function TeamDetailsSection({ team }: { team: FinalTeam }) {
+  const slots = [
+    {
+      label: "TEAM LEADER",
+      name: team.leaderName,
+      isLeader: true,
+      tone: "leader",
+    },
+    { label: "MEMBER 1", name: team.member1, isLeader: false, tone: "member-1" },
+    { label: "MEMBER 2", name: team.member2, isLeader: false, tone: "member-2" },
+    { label: "MEMBER 3", name: team.member3, isLeader: false, tone: "member-3" },
+  ];
+
+  const metadata = [
+    { label: "TEAM ID", value: team.id, tone: "tone-id" },
+    { label: "TEAM NAME", value: team.name, tone: "tone-name" },
+    {
+      label: "TEAM SIZE",
+      value: String(team.teamSize || slots.filter((s) => s.name).length),
+      tone: "tone-size",
+    },
+    { label: "FLOOR", value: team.floor || "—", tone: "tone-floor" },
+  ];
+
+  return (
+    <section className="panel final-details-panel">
+      <div className="panel-heading">
+        <div>
+          <span className="mini-label">01 // VERIFIED PARTICIPANT ROSTER</span>
+          <h3 style={{ marginTop: 8, fontSize: 22 }}>Team Details</h3>
+        </div>
+        <span className="final-badge-ok">
+          <CheckCircle2 size={15} /> Official Roster
+        </span>
+      </div>
+
+      <div className="final-meta-grid">
+        {metadata.map((item) => (
+          <div className={"final-meta-cell " + item.tone} key={item.label}>
+            <span className="mini-label">{item.label}</span>
+            <strong>{item.value}</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="final-roster-grid">
+        {slots.map((slot) => (
+          <div
+            key={slot.label}
+            className={"final-member-card " + slot.tone}
+          >
+            <div className="final-member-head">
+              <span className="pill role-pill">{slot.label}</span>
+              <User size={17} className="role-icon" />
+            </div>
+            <strong>{slot.name || "—"}</strong>
+            {slot.isLeader && team.leaderPhone && (
+              <small>
+                <Phone size={12} /> {team.leaderPhone}
+              </small>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
 function TeamFinalView({
   team,
   challenges,
-  settings,
   onTeamUpdate,
   onSignOut,
   setError,
@@ -486,7 +531,6 @@ function TeamFinalView({
 }: {
   team: FinalTeam;
   challenges: ChallengeData[];
-  settings: PublicData["settings"];
   onTeamUpdate: (t: FinalTeam) => void;
   onSignOut: () => void;
   setError: (s: string) => void;
@@ -509,9 +553,17 @@ function TeamFinalView({
 
   async function handleReveal(challengeId?: string) {
     setError("");
-    const res = await api("final/reveal", { challengeId });
-    if (res.team) onTeamUpdate(res.team);
-    setMessage("Challenge track revealed and synced.");
+    setMessage("");
+    try {
+      const res = await api("final/reveal", { challengeId });
+      if (res.team) onTeamUpdate(res.team);
+      setMessage("Challenge problem statement revealed and synced.");
+    } catch (ex) {
+      setError(
+        (ex as Error).message ||
+          "Unable to reveal problem statement. Please sign in again.",
+      );
+    }
   }
 
   async function handleSave(lockFinal: boolean) {
@@ -547,23 +599,15 @@ function TeamFinalView({
     }
   }
 
-  const slots = Array.from({ length: Math.max(4, team.members.length) }).map(
-    (_, i) => team.members[i] || null,
-  );
-
   return (
     <div className="final-container">
       <div className="final-top-bar panel">
         <div>
-          <span className="mini-label">// TEAM ID: {team.id}</span>
           <h1>
             Welcome, <span className="accent">{team.name}</span>
           </h1>
         </div>
         <div className="final-top-actions">
-          <span className="pill">
-            <Lock size={12} /> Verified Roster ({team.members.length} / 4)
-          </span>
           <button
             type="button"
             onClick={onSignOut}
@@ -574,49 +618,10 @@ function TeamFinalView({
         </div>
       </div>
 
-      <Countdown date={settings.submissionDeadline} compact />
-
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <span className="mini-label">01 // VERIFIED PARTICIPANT ROSTER</span>
-            <h3 style={{ marginTop: 8 }}>Team Details</h3>
-          </div>
-          <span className="final-badge-ok">
-            <CheckCircle2 size={14} /> Official Roster
-          </span>
-        </div>
-        <div className="final-roster-grid">
-          {slots.map((m, idx) => (
-            <div
-              key={m?.id || `slot-${idx}`}
-              className={"final-member-card " + (m?.isLeader ? "leader" : "")}
-            >
-              <div className="final-member-head">
-                <span className="pill">
-                  {m?.isLeader
-                    ? "TEAM LEADER"
-                    : idx === 0
-                      ? "TEAM LEADER"
-                      : `MEMBER 0${idx}`}
-                </span>
-                <User size={15} className={m?.isLeader ? "accent" : "muted"} />
-              </div>
-              <strong>{m?.name || "(Slot Open)"}</strong>
-              {m?.isLeader && m.phone && (
-                <small>
-                  <Phone size={12} /> {m.phone}
-                </small>
-              )}
-              {m?.email && !m.email.endsWith("@team.trivora.local") && (
-                <small>{m.email}</small>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
+      <TeamDetailsSection team={team} />
 
       <FinalTrackReveal
+        key={team.id}
         teamId={team.id}
         challenge={team.challenge}
         challenges={challenges}
@@ -854,6 +859,8 @@ function LockedReceiptView({
         </div>
       </section>
 
+      <TeamDetailsSection team={team} />
+
       <CommunityHandlesRibbon />
     </div>
   );
@@ -911,6 +918,7 @@ function AdminFinalView({
     "database",
   );
   const [search, setSearch] = useState("");
+  const [filterFloor, setFilterFloor] = useState("ALL");
   const [filterChallenge, setFilterChallenge] = useState("ALL");
   const [filterReveal, setFilterReveal] = useState("ALL");
   const [filterSubmission, setFilterSubmission] = useState("ALL");
@@ -942,6 +950,14 @@ function AdminFinalView({
     return () => clearInterval(id);
   }, [fetchTeams]);
 
+  const floorOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(teams.map((t) => t.floor).filter(Boolean)),
+      ).sort(),
+    [teams],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return teams.filter((t) => {
@@ -950,10 +966,16 @@ function AdminFinalView({
         t.id.toLowerCase().includes(q) ||
         t.name.toLowerCase().includes(q) ||
         t.leaderName.toLowerCase().includes(q) ||
+        t.member1.toLowerCase().includes(q) ||
+        t.member2.toLowerCase().includes(q) ||
+        t.member3.toLowerCase().includes(q) ||
+        t.floor.toLowerCase().includes(q) ||
         t.leaderPhone.toLowerCase().includes(q) ||
         (t.challenge?.name || "").toLowerCase().includes(q) ||
         (t.submission?.gitRepoUrl || "").toLowerCase().includes(q) ||
         (t.submission?.presentationUrl || "").toLowerCase().includes(q);
+      const matchFloor =
+        filterFloor === "ALL" || (t.floor || "") === filterFloor;
       const matchChallenge =
         filterChallenge === "ALL" || t.challengeId === filterChallenge;
       const matchReveal =
@@ -972,6 +994,7 @@ function AdminFinalView({
       const matchStatus = filterStatus === "ALL" || status === filterStatus;
       return (
         matchSearch &&
+        matchFloor &&
         matchChallenge &&
         matchReveal &&
         matchSub &&
@@ -981,6 +1004,7 @@ function AdminFinalView({
   }, [
     teams,
     search,
+    filterFloor,
     filterChallenge,
     filterReveal,
     filterSubmission,
@@ -1176,6 +1200,20 @@ function AdminFinalView({
             />
           </div>
           <select
+            value={filterFloor}
+            onChange={(e) => {
+              setFilterFloor(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="ALL">All Floors</option>
+            {floorOptions.map((fl) => (
+              <option key={fl} value={fl}>
+                {fl}
+              </option>
+            ))}
+          </select>
+          <select
             value={filterChallenge}
             onChange={(e) => {
               setFilterChallenge(e.target.value);
@@ -1236,6 +1274,7 @@ function AdminFinalView({
             Showing {filtered.length} of {teams.length} teams
           </span>
           {(search ||
+            filterFloor !== "ALL" ||
             filterChallenge !== "ALL" ||
             filterReveal !== "ALL" ||
             filterSubmission !== "ALL" ||
@@ -1245,6 +1284,7 @@ function AdminFinalView({
               className="text-link"
               onClick={() => {
                 setSearch("");
+                setFilterFloor("ALL");
                 setFilterChallenge("ALL");
                 setFilterReveal("ALL");
                 setFilterSubmission("ALL");
@@ -1264,9 +1304,10 @@ function AdminFinalView({
                 <tr>
                   <th>Team ID</th>
                   <th>Team Name</th>
+                  <th>Floor</th>
                   <th>Challenge</th>
                   <th>Signal</th>
-                  <th>Leader & Phone</th>
+                  <th>Leader & Size</th>
                   <th>GitHub</th>
                   <th>Deck</th>
                   <th>Status</th>
@@ -1284,6 +1325,7 @@ function AdminFinalView({
                       <td>
                         <strong style={{ color: "#f8f7ff" }}>{t.name}</strong>
                       </td>
+                      <td>{t.floor || "—"}</td>
                       <td>{t.challenge?.name || "Unassigned"}</td>
                       <td>
                         {t.trackRevealed ? (
@@ -1294,7 +1336,7 @@ function AdminFinalView({
                       </td>
                       <td>
                         {t.leaderName}
-                        <small>{t.leaderPhone}</small>
+                        <small>Size: {t.teamSize}</small>
                       </td>
                       <td>
                         {git ? (
@@ -1359,7 +1401,7 @@ function AdminFinalView({
                 })}
                 {paged.length === 0 && (
                   <tr>
-                    <td colSpan={10} style={{ textAlign: "center", padding: 36 }}>
+                    <td colSpan={11} style={{ textAlign: "center", padding: 36 }}>
                       No matching teams found.
                     </td>
                   </tr>
@@ -1390,18 +1432,18 @@ function AdminFinalView({
                   </button>
                 </div>
                 <small className="muted">
-                  Lead: {t.leaderName} ({t.leaderPhone})
+                  Floor: {t.floor || "—"} · Size: {t.teamSize}
                 </small>
                 <div className="final-member-list">
-                  {t.members.map((m) => (
-                    <div key={m.id} className="final-member-row">
-                      <span>
-                        {m.isLeader ? "★ " : "• "}
-                        {m.name}
-                      </span>
-                      <span className="pill">
-                        {m.isLeader ? "Lead" : "Member"}
-                      </span>
+                  {[
+                    ["Leader", t.leaderName],
+                    ["Member 1", t.member1],
+                    ["Member 2", t.member2],
+                    ["Member 3", t.member3],
+                  ].map(([role, name]) => (
+                    <div key={role} className="final-member-row">
+                      <span>{name || "—"}</span>
+                      <span className="pill">{role}</span>
                     </div>
                   ))}
                 </div>

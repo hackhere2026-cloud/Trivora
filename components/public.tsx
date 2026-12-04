@@ -18,16 +18,22 @@ import {
   Trophy,
   Globe,
   Code2,
+  Download,
   Search,
+  X,
 } from "lucide-react";
 import Core from "./core";
 import { Wordmark } from "./wordmark";
 import { safeUrl } from "@/lib/rules";
+import { PAYMENT_URL } from "@/lib/registration";
 import { Button, Label, Countdown, FAQList, Empty } from "./ui";
 import {
   ChallengeData,
   eventDefaults,
   journey as defaultJourney,
+  officialSponsors,
+  rewardDefaults,
+  sponsorshipTiers,
 } from "@/lib/content";
 export type PublicData = {
   settings: typeof eventDefaults;
@@ -54,15 +60,22 @@ export type PublicData = {
   connected: boolean;
 };
 const trackIcons = [Layers, Scan, Workflow, Cloud, GitBranch, Network];
-export function ChallengeCard({ c, i }: { c: ChallengeData; i: number }) {
+export function ChallengeCard({
+  c,
+  i,
+  onSelect,
+}: {
+  c: ChallengeData;
+  i: number;
+  onSelect?: (c: ChallengeData) => void;
+}) {
   const Icon = trackIcons[i % trackIcons.length];
-  return (
-    <Link
-      href={"/challenges/" + c.id}
-      className={"challenge-card track-" + (i % 3)}
-    >
+  const body = (
+    <>
       <div className="card-top">
-        <span>TRV / {String(i + 1).padStart(2, "0")}</span>
+        <span>
+          TRV / {String((c.details?.number as string) || i + 1).padStart(2, "0")}
+        </span>
         <ArrowUpRight size={18} />
       </div>
       <div className="track-icon">
@@ -77,9 +90,31 @@ export function ChallengeCard({ c, i }: { c: ChallengeData; i: number }) {
           <i /> {c.difficulty}
         </span>
         <span>
-          Explore challenge <ArrowRight size={14} />
+          {onSelect ? "View full brief" : "Explore challenge"}{" "}
+          <ArrowRight size={14} />
         </span>
       </div>
+    </>
+  );
+
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect(c)}
+        className={"challenge-card track-" + (i % 3)}
+      >
+        {body}
+      </button>
+    );
+  }
+
+  return (
+    <Link
+      href={"/challenges/" + c.id}
+      className={"challenge-card track-" + (i % 3)}
+    >
+      {body}
     </Link>
   );
 }
@@ -92,6 +127,11 @@ export function ChallengeArena({
 }) {
   const [category, setCategory] = useState("All tracks");
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<ChallengeData | null>(null);
+  const categories = [
+    "All tracks",
+    ...Array.from(new Set(data.challenges.map((c) => c.category))),
+  ];
   const tracks = data.challenges.filter(
     (c) =>
       (category === "All tracks" || c.category === category) &&
@@ -110,7 +150,14 @@ export function ChallengeArena({
           <h2>
             BIG PROBLEMS.
             <br />
-            <span className="dim">BOLDER POSSIBILITIES.</span>
+            <span className="dim">
+              BOLDER{" "}
+              {full ? (
+                <span className="gradient-text">POSSIBILITIES.</span>
+              ) : (
+                "POSSIBILITIES."
+              )}
+            </span>
           </h2>
         </div>
         <div className="section-aside">
@@ -121,7 +168,8 @@ export function ChallengeArena({
           </p>
           {!full && (
             <Link className="text-link" href="/challenges">
-              Explore all 13 challenges <ArrowUpRight size={16} />
+              Explore all {data.challenges.length} challenges{" "}
+              <ArrowUpRight size={16} />
             </Link>
           )}
         </div>
@@ -129,8 +177,9 @@ export function ChallengeArena({
       {full && (
         <div className="filter-row">
           <div className="tabs">
-            {["All tracks", "Generative AI", "Cloud", "AI × Cloud"].map((x) => (
+            {categories.map((x) => (
               <button
+                type="button"
                 className={x === category ? "selected" : ""}
                 key={x}
                 onClick={() => setCategory(x)}
@@ -150,15 +199,98 @@ export function ChallengeArena({
           </label>
         </div>
       )}
-      <div className="challenge-grid">
+      <div
+        className={
+          "challenge-grid" +
+          (full || data.challenges.length <= 2 ? " two" : "")
+        }
+      >
         {tracks.slice(0, full ? 100 : 3).map((c, i) => (
-          <ChallengeCard c={c} i={i} key={c.id} />
+          <ChallengeCard
+            c={c}
+            i={i}
+            key={c.id}
+            onSelect={full ? setSelected : undefined}
+          />
         ))}
       </div>
       {!tracks.length && (
         <Empty title="No matching challenges">
           Try another search or track.
         </Empty>
+      )}
+      {selected && (
+        <div
+          className="challenge-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="challenge-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelected(null);
+          }}
+        >
+          <div className="challenge-modal-box">
+            <div className="challenge-modal-head">
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 8 }}>
+                  <span className="cross">+</span> TRV /{" "}
+                  {String(selected.details?.number || "01").padStart(2, "0")} ·{" "}
+                  {selected.category} · {selected.difficulty}
+                </div>
+                <h2 id="challenge-modal-title" style={{ marginBottom: 4 }}>
+                  {selected.name}
+                </h2>
+                <p style={{ margin: 0 }}>{selected.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                className="small-button"
+                onClick={() => setSelected(null)}
+              >
+                <X size={14} /> Close
+              </button>
+            </div>
+            <div className="challenge-modal-details">
+              {[
+                ["problem", "The Challenge"],
+                ["outcome", "Expected Outcome"],
+                ["ai", "AI Requirements"],
+                ["cloud", "Cloud Requirements"],
+                ["technologies", "Recommended Technologies"],
+                ["rules", "Rules of the Arena"],
+                ["evaluation", "Evaluation Criteria"],
+                ["resources", "Resources"],
+              ].map(([key, label]) => (
+                <div className="challenge-modal-item" key={key}>
+                  <strong>{label}</strong>
+                  <p>
+                    {String(selected.details?.[key] || "Details coming soon.")}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="action-row" style={{ marginTop: 22 }}>
+              {(selected.id === "echo" || selected.id === "sentinel") && (
+                <a
+                  href={"/api/problem-statement/" + selected.id}
+                  download={selected.name + ".pdf"}
+                  className="button primary"
+                >
+                  <Download size={15} /> Download PDF
+                </a>
+              )}
+              <Link
+                href={"/challenges/" + selected.id}
+                className="button secondary"
+              >
+                Open full brief <ArrowUpRight size={15} />
+              </Link>
+              <Link href="/final" className="button secondary">
+                Open Final Portal <ArrowUpRight size={15} />
+              </Link>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );
@@ -365,13 +497,22 @@ export function Journey({ data }: { data: PublicData }) {
 export function Rewards({ data }: { data: PublicData }) {
   const configured = data.content.filter((x) => x.kind === "rewards");
   const items = configured.length
-    ? configured.slice(0, 3)
-    : ["Grand Winner", "First Runner-Up", "Second Runner-Up"].map((title) => ({
-        title,
-        data: { description: "Rewards to be announced", amount: "" },
+    ? configured
+    : rewardDefaults.map((r, i) => ({
+        id: `reward-${i}`,
+        kind: "rewards",
+        title: r.title,
+        data: {
+          badge: r.badge,
+          amount: r.amount,
+          description: r.description,
+          featured: r.featured,
+        },
+        order: i,
       }));
+  const twoCol = items.length <= 2;
   return (
-    <section className="section rewards-section">
+    <section className="section rewards-section" id="rewards">
       <div className="section-heading">
         <div>
           <Label>06 // RECOGNITION THAT MATTERS</Label>
@@ -387,39 +528,33 @@ export function Rewards({ data }: { data: PublicData }) {
           And the people who bring them to life.
         </p>
       </div>
-      <div className="reward-grid">
-        {items.map((r, i) => (
+      <div className={"reward-grid" + (twoCol ? " two" : "")}>
+        {items.slice(0, 3).map((r, i) => (
           <div className={"reward-card " + (i === 0 ? "winner" : "")} key={i}>
             <span className="mini-label">
-              {i === 0 ? "THE HIGHEST HONOR" : "EXCELLENCE, RECOGNIZED"}
-            </span>
-            <Trophy size={48} strokeWidth={1} />
-            <h3>{r.title}</h3>
-            <p>
               {String(
-                r.data.amount || r.data.description || "Details coming soon",
+                r.data.badge ||
+                  (i === 0 ? "ONE OVERALL PRIZE" : "BEYOND THE HACKATHON"),
               )}
-            </p>
+            </span>
+            <Trophy size={42} strokeWidth={1} />
+            <h3>{r.title}</h3>
+            {r.data.amount ? (
+              <strong className="reward-amount">{String(r.data.amount)}</strong>
+            ) : null}
+            <p>{String(r.data.description || "Details coming soon")}</p>
             <span className="reward-rank">0{i + 1}</span>
           </div>
         ))}
       </div>
-      <div className="special-awards">
-        <span className="mini-label">SPECIAL RECOGNITION</span>
-        {(configured.length
-          ? configured.slice(3).map((r) => r.title)
-          : [
-              "AI Innovation",
-              "Cloud Solution",
-              "Social Impact",
-              "Technical Implementation",
-              "UI/UX",
-              "People’s Choice",
-            ]
-        ).map((x) => (
-          <span key={x}>✧ {x}</span>
-        ))}
-      </div>
+      {!twoCol && (
+        <div className="special-awards">
+          <span className="mini-label">SPECIAL RECOGNITION</span>
+          {items.slice(3).map((r) => (
+            <span key={r.title}>✧ {r.title}</span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -514,65 +649,108 @@ export function People({
     </section>
   );
 }
-export function Sponsors({ data }: { data: PublicData }) {
+export function Sponsors({
+  data,
+  full = false,
+}: {
+  data: PublicData;
+  full?: boolean;
+}) {
   const list = data.content.filter((c) => c.kind === "sponsors");
   return (
-    <section className="section sponsors-section">
-      <Label>09 // BUILDING THE ECOSYSTEM</Label>
-      <h2>BETTER, TOGETHER.</h2>
-      <p>Enabling the next generation of intelligent ideas.</p>
-      <div className="sponsor-grid">
-        {list.length
-          ? list.map((s) => (
-              <div key={s.id}>
-                <span className="mini-label">{String(s.data.category)}</span>
-                {safeUrl(s.data.logo) && (
-                  <img
-                    src={safeUrl(s.data.logo)}
-                    alt={s.title}
-                    width="130"
-                    height="55"
-                    loading="lazy"
-                    style={{
-                      objectFit: "contain",
-                      display: "block",
-                      margin: "18px auto",
-                    }}
-                  />
-                )}
-                <h3>{s.title}</h3>
-                {safeUrl(s.data.website) && (
-                  <a
-                    className="text-link"
-                    href={safeUrl(s.data.website)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Visit partner ↗
-                  </a>
-                )}
+    <section className="section sponsors-section" id="sponsors">
+      <Label>09 // OUR SPONSORS &amp; PARTNERS</Label>
+      <h2>
+        BETTER, <span className="gradient-text">TOGETHER.</span>
+      </h2>
+      <p>Enabling the next generation of intelligent ideas at TRIVORA 2026.</p>
+      {list.length ? (
+        <div className="sponsor-grid">
+          {list.map((s) => (
+            <div key={s.id}>
+              <span className="mini-label">{String(s.data.category)}</span>
+              {safeUrl(s.data.logo) && (
+                <img
+                  src={safeUrl(s.data.logo)}
+                  alt={s.title}
+                  width="130"
+                  height="55"
+                  loading="lazy"
+                  style={{
+                    objectFit: "contain",
+                    display: "block",
+                    margin: "18px auto",
+                  }}
+                />
+              )}
+              <h3>{s.title}</h3>
+              {safeUrl(s.data.website) && (
+                <a
+                  className="text-link"
+                  href={safeUrl(s.data.website)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Visit partner ↗
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="sponsor-grid official">
+          {officialSponsors.map((s) => {
+            const [x, y, w, h] = s.crop;
+            const bgSize = `${(1122 / w) * 100}% ${(1402 / h) * 100}%`;
+            const bgPos = `${(x / (1122 - w)) * 100}% ${(y / (1402 - h)) * 100}%`;
+            return (
+              <div className="sponsor-cell" key={s.id}>
+                <div
+                  className="poster-sponsor-logo"
+                  role="img"
+                  aria-label={s.title}
+                  style={{
+                    aspectRatio: `${w} / ${h}`,
+                    width: `min(100%, ${w}px)`,
+                    backgroundImage: "url('/trivora-poster.png')",
+                    backgroundSize: bgSize,
+                    backgroundPosition: bgPos,
+                  }}
+                />
+                <span className="sponsor-name">{s.title}</span>
               </div>
-            ))
-          : [
-              "TITLE PARTNER",
-              "POWERED BY",
-              "TECHNOLOGY PARTNER",
-              "COMMUNITY PARTNER",
-              "MEDIA PARTNER",
-            ].map((s) => (
-              <div key={s}>
-                <span className="mini-label">{s}</span>
-                <span className="sponsor-soon">
-                  To be announced <PlusIcon />
-                </span>
-              </div>
-            ))}
+            );
+          })}
+        </div>
+      )}
+
+      <div className="tier-grid">
+        {sponsorshipTiers.map((tier) => (
+          <div
+            className={"tier-card" + (tier.featured ? " featured" : "")}
+            key={tier.badge}
+          >
+            <Label>{tier.badge}</Label>
+            <h3>{tier.title}</h3>
+            <p>{tier.description}</p>
+            <ul>
+              {tier.benefits.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </div>
+
+      {!full && (
+        <div style={{ marginTop: 28 }}>
+          <Link className="text-link" href="/sponsors">
+            Explore sponsorship &amp; partners <ArrowUpRight size={16} />
+          </Link>
+        </div>
+      )}
     </section>
   );
-}
-function PlusIcon() {
-  return <span>+</span>;
 }
 export function FinalCTA({
   settings = eventDefaults,
@@ -587,7 +765,27 @@ export function FinalCTA({
         <span>BUILD ITSELF.</span>
       </h2>
       <p>Bring your curiosity. Find your team. Make your mark.</p>
-      <Button href="/register">Be part of TRIVORA</Button>
+      <div
+        style={{
+          display: "flex",
+          gap: 12,
+          flexWrap: "wrap",
+          justifyContent: "center",
+        }}
+      >
+        <Button href="/register">Be part of TRIVORA</Button>
+        <Button href="/final" secondary>
+          Final Portal
+        </Button>
+        <a
+          className="button secondary"
+          href={PAYMENT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Payment Link <ArrowUpRight size={17} />
+        </a>
+      </div>
       <span className="mini-label">
         {formatEventDates(settings.start, settings.end)} &nbsp; / &nbsp;
         GENERATIVE AI × CLOUD
@@ -633,6 +831,17 @@ export function Home({ data }: { data: PublicData }) {
               <Button href="/register" secondary>
                 Register
               </Button>
+              <Button href="/final" secondary>
+                Final Portal
+              </Button>
+              <a
+                className="button secondary"
+                href={PAYMENT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Payment Link <ArrowUpRight size={17} />
+              </a>
             </div>
             <div className="hero-date">
               <span className="date-mark">▦</span>
@@ -679,8 +888,12 @@ export function Home({ data }: { data: PublicData }) {
       <Journey data={data} />
       <EventMilestones data={data} />
       <Rewards data={data} />
-      <People data={data} type="mentors" />
-      <People data={data} type="judges" />
+      {data.people.some((p) => p.type === "mentors") && (
+        <People data={data} type="mentors" />
+      )}
+      {data.people.some((p) => p.type === "judges") && (
+        <People data={data} type="judges" />
+      )}
       <Sponsors data={data} />
       <section className="section showcase-preview">
         <Label>10 // BUILT AT TRIVORA</Label>
@@ -771,9 +984,9 @@ function EventMilestones({ data }: { data: PublicData }) {
       c.kind === "timeline" &&
       [
         "Registration Opens",
+        "Registration Closes",
         "Hackathon Begins",
         "Submission Deadline",
-        "Results",
       ].includes(c.title),
   );
   if (!milestones.length) return null;
@@ -794,14 +1007,16 @@ function EventMilestones({ data }: { data: PublicData }) {
             <span className="mini-label">PHASE 0{i + 1}</span>
             <h3 style={{ fontSize: 16, marginTop: 20 }}>{m.title}</h3>
             <p style={{ margin: 0, fontSize: 11 }}>
-              {m.data.date
-                ? new Date(String(m.data.date)).toLocaleDateString("en-GB", {
-                    timeZone: "Asia/Kolkata",
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric",
-                  })
-                : "Coming soon"}
+              {m.data.label
+                ? String(m.data.label)
+                : m.data.date
+                  ? new Date(String(m.data.date)).toLocaleDateString("en-GB", {
+                      timeZone: "Asia/Kolkata",
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })
+                  : "Coming soon"}
             </p>
           </div>
         ))}

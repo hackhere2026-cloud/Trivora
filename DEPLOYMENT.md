@@ -11,9 +11,26 @@ Vercel project: https://vercel.com/shree1405s-projects/trivora
 - Five complete browser/integration tests passed against isolated local PostgreSQL, including registration, simultaneous team joins, project persistence, scoring locks, bookings, certificate verification, and audience filtering.
 - Real secrets and local environment files are excluded from deployment uploads.
 
-## Remaining account configuration
+## Database configuration (MongoDB Atlas)
 
-Neon free PostgreSQL (`trivora-db`, US East) is connected to the production project. Both schema migrations have been applied. Official content and the administrator account are seeded. No demo participants, teams, judges, sponsors, or prizes were created.
+The application uses Prisma with MongoDB (`provider = "mongodb"` in `prisma/schema.prisma`) and stores all 187 teams, team authentication sessions, revealed challenge states, final project submissions, and organizer overrides in MongoDB Atlas.
+
+Set these environment variables on your hosting provider (Vercel / Render / Railway):
+
+- `DATABASE_URL` (or `MONGODB_URI`): `mongodb+srv://<username>:<password>@<cluster>.mongodb.net/trivora?retryWrites=true&w=majority`
+- `ADMIN_EMAIL`: Organizer admin login email for `/final` & `/admin`
+- `ADMIN_PASSWORD`: Strong organizer password (12+ chars)
+- `APP_URL`: Deployed base URL (e.g. `https://trivora-psi.vercel.app`)
+- `CRON_SECRET`: Long random secret for `/api/jobs`
+
+Initialize indexes and seed all 187 dataset teams + event defaults into MongoDB Atlas:
+
+```bash
+npx prisma db push
+npm run db:seed
+```
+
+Both `Dataset/*.csv` and `PROBLEM STATEMENT/*.pdf` are traced into the serverless bundle via `next.config.ts` (`outputFileTracingIncludes`), and team authentication works even before seeding by auto-provisioning teams on first login from `Dataset/*.csv`.
 
 APP_URL and a generated sensitive CRON_SECRET are configured in Vercel. Production administrator credentials are saved locally in `.env.admin` with owner-only permissions; this file is excluded from Git and Vercel uploads. Sign in at https://trivora-psi.vercel.app/login, then open /admin.
 

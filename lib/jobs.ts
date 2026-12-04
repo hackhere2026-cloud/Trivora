@@ -28,20 +28,21 @@ export async function runJobs() {
   });
   let processed = 0;
   for (let i = 0; i < 5; i++) {
-    const job = await db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<
-        { id: string }[]
-      >`SELECT id FROM "EmailJob" WHERE status='PENDING' AND "availableAt" <= NOW() ORDER BY "createdAt" LIMIT 1 FOR UPDATE SKIP LOCKED`;
-      if (!rows.length) return null;
-      return tx.emailJob.update({
-        where: { id: rows[0].id },
-        data: {
-          status: "PROCESSING",
-          attempts: { increment: 1 },
-          availableAt: new Date(),
-        },
-      });
+    const candidate = await db.emailJob.findFirst({
+      where: { status: "PENDING", availableAt: { lte: new Date() } },
+      orderBy: { createdAt: "asc" },
     });
+    if (!candidate) break;
+    const claimed = await db.emailJob.updateMany({
+      where: { id: candidate.id, status: "PENDING" },
+      data: {
+        status: "PROCESSING",
+        attempts: { increment: 1 },
+        availableAt: new Date(),
+      },
+    });
+    if (!claimed.count) continue;
+    const job = await db.emailJob.findUnique({ where: { id: candidate.id } });
     if (!job) break;
     try {
       const r = await fetch("https://api.resend.com/emails", {

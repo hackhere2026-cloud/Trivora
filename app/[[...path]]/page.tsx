@@ -33,6 +33,7 @@ const known = [
   "mentors",
   "judges",
   "sponsors",
+  "sponsorship",
   "showcase",
   "faq",
   "register",
@@ -195,6 +196,16 @@ export default async function Page({
             <span className="pill">
               {c.category} / {c.difficulty}
             </span>
+            {(c.id === "echo" || c.id === "sentinel") && (
+              <a
+                href={"/api/problem-statement/" + c.id}
+                download={c.name + ".pdf"}
+                className="button primary"
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                Download {c.name} PDF
+              </a>
+            )}
             <Button href="/dashboard/challenge">Select challenge</Button>
             <Link
               className="text-link"
@@ -282,7 +293,8 @@ export default async function Page({
   } else if (root === "rewards") content = <Rewards data={data} />;
   else if (root === "mentors" || root === "judges")
     content = <People data={data} type={root} />;
-  else if (root === "sponsors") content = <Sponsors data={data} />;
+  else if (root === "sponsors" || root === "sponsorship")
+    content = <Sponsors data={data} full />;
   else if (root === "faq")
     content = (
       <>

@@ -5,12 +5,13 @@ import { randomBytes } from "node:crypto";
 import { hash, compare } from "bcryptjs";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { db } from "@/lib/db";
+import { db, hasDatabase } from "@/lib/db";
 import {
   ApiError,
   currentUser,
   createSession,
   digest,
+  isHttpsRequest,
   rateLimit,
   publicUser,
   sendToken,
@@ -23,15 +24,18 @@ import {
   serializeFinalTeam,
   findTeamByQuery,
   verifyTeamPasscode,
+  ensureChallengeInDb,
+  ensureDatasetTeamInDb,
   getMemberTeamForUser,
   saveFinalSubmission,
   adminSaveFinalTeam,
   adminDeleteFinalTeam,
   adminBulkImportTeams,
 } from "@/lib/final-portal";
+import { findDatasetTeam, verifyDatasetCredentials } from "@/lib/dataset";
 import {
-  isFinalPreviewMode,
-  handleFinalPreviewRequest,
+  isDatasetFallbackMode,
+  handleFinalDatasetRequest,
 } from "@/lib/final-preview";
 export const runtime = "nodejs";
 const str = z.string().trim().min(1).max(200);
@@ -66,6 +70,55 @@ async function settings() {
       ?.data as object) || {}),
   };
 }
+function normalizeOrigin(value?: string | null): string {
+  if (!value) return "";
+  try {
+    return new URL(value.trim()).origin.toLowerCase();
+  } catch {
+    return value.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function isAllowedOrigin(req: NextRequest, originHeader: string | null): boolean {
+  if (!originHeader) return false;
+  const normalized = normalizeOrigin(originHeader);
+  if (!normalized) return false;
+
+  const allowed = new Set(
+    [
+      process.env.APP_URL,
+      process.env.NEXT_PUBLIC_APP_URL,
+      process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+      process.env.VERCEL_BRANCH_URL
+        ? `https://${process.env.VERCEL_BRANCH_URL}`
+        : "",
+      process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : "",
+      req.nextUrl.origin,
+    ]
+      .map((item) => normalizeOrigin(item))
+      .filter(Boolean),
+  );
+  if (allowed.has(normalized)) return true;
+
+  try {
+    const originHost = new URL(normalized).host.toLowerCase();
+    const requestHosts = [
+      req.headers.get("x-forwarded-host"),
+      req.headers.get("host"),
+      req.nextUrl.host,
+    ]
+      .flatMap((h) => (h ? h.split(",") : []))
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+    if (requestHosts.includes(originHost)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 async function handle(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
@@ -76,7 +129,7 @@ async function handle(
     const isGet = req.method === "GET";
     if (!isGet) {
       const origin = req.headers.get("origin");
-      if (!origin || origin !== (process.env.APP_URL || req.nextUrl.origin))
+      if (!isAllowedOrigin(req, origin))
         throw new ApiError(403, "Invalid request origin.");
       if (!req.headers.get("content-type")?.includes("application/json"))
         throw new ApiError(415, "JSON is required.");
@@ -84,9 +137,9 @@ async function handle(
     const raw = isGet ? "" : await req.text();
     if (raw.length > 100000) throw new ApiError(413, "Request is too large.");
     const b = isGet ? {} : JSON.parse(raw || "{}");
-    if (isFinalPreviewMode() && (p[0] === "final" || route === "auth/logout"))
-      return await handleFinalPreviewRequest(req, route, b);
-    if (!process.env.DATABASE_URL)
+    if (isDatasetFallbackMode() && (p[0] === "final" || route === "auth/logout"))
+      return await handleFinalDatasetRequest(req, route, b);
+    if (!hasDatabase())
       throw new ApiError(
         503,
         "Registration services are being prepared. Please check back soon.",
@@ -123,7 +176,7 @@ async function handle(
           passwordHash: await hash(input.password, 12),
         },
       });
-      await createSession(user.id);
+      await createSession(user.id, isHttpsRequest(req));
       let emailSent = false;
       try {
         emailSent = await sendToken(user.id, user.email, "VERIFY");
@@ -141,7 +194,7 @@ async function handle(
       );
       if (!user || !valid)
         throw new ApiError(401, "Email or password is incorrect.");
-      await createSession(user.id);
+      await createSession(user.id, isHttpsRequest(req));
       return NextResponse.json({ user: publicUser(user) });
     }
     if (route === "auth/forgot" && !isGet) {
@@ -221,17 +274,6 @@ async function handle(
         ...(["FINALIST", "WINNER"].includes(status || "")
           ? { status: status! }
           : {}),
-        ...(tech
-          ? {
-              OR: [
-                { data: { path: ["tech_stack"], string_contains: tech } },
-                { data: { path: ["ai_technologies"], string_contains: tech } },
-                {
-                  data: { path: ["cloud_technologies"], string_contains: tech },
-                },
-              ],
-            }
-          : {}),
       };
       if (p[1]) {
         const row = await db.submission.findFirst({
@@ -240,6 +282,25 @@ async function handle(
         });
         if (!row) throw new ApiError(404, "Project not found.");
         return NextResponse.json(row);
+      }
+      if (tech) {
+        const techLower = tech.toLowerCase();
+        const matching = (
+          await db.submission.findMany({
+            where,
+            include: { team: { select: { name: true, challenge: true } } },
+            orderBy: { createdAt: "desc" },
+          })
+        ).filter((item) => {
+          const d = (item.data as Record<string, unknown>) || {};
+          return ["tech_stack", "ai_technologies", "cloud_technologies"].some(
+            (key) => String(d[key] || "").toLowerCase().includes(techLower),
+          );
+        });
+        return NextResponse.json({
+          rows: matching.slice((page - 1) * 12, page * 12),
+          total: matching.length,
+        });
       }
       return NextResponse.json({
         rows: await db.submission.findMany({
@@ -310,11 +371,18 @@ async function handle(
           passcode: z.string().trim().min(4).max(100),
         })
         .parse(b);
-      await rateLimit("final-team:" + digest(input.teamId.toLowerCase()), 12);
-      const team = await findTeamByQuery(input.teamId);
-      if (!team || !verifyTeamPasscode(team, input.passcode))
-        throw new ApiError(401, "Invalid Team ID or Passcode.");
-      await createSession(team.leaderId);
+      await rateLimit("final-team:" + digest(input.teamId.toLowerCase()), 25);
+      const datasetTeam = verifyDatasetCredentials(input.teamId, input.passcode);
+      let team = await findTeamByQuery(input.teamId);
+      if (!team && datasetTeam) team = await ensureDatasetTeamInDb(datasetTeam);
+      else if (team && datasetTeam)
+        team = await ensureDatasetTeamInDb(datasetTeam);
+      if (
+        !team ||
+        (!datasetTeam && !verifyTeamPasscode(team, input.passcode))
+      )
+        throw new ApiError(401, "Invalid Team ID or Password.");
+      await createSession(team.leaderId, isHttpsRequest(req));
       return NextResponse.json({
         isAdmin: false,
         team: serializeFinalTeam(team, false),
@@ -322,16 +390,37 @@ async function handle(
     }
     if (route === "final/auth/admin" && !isGet) {
       const e = email.parse(b.email);
-      await rateLimit("final-admin:" + digest(e), 10);
-      const user = await db.user.findUnique({ where: { email: e } });
+      const passwordInput = z.string().max(72).parse(b.password);
+      await rateLimit("final-admin:" + digest(e), 15);
+      let user = await db.user.findUnique({ where: { email: e } });
+      const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+      const envAdminPass = process.env.ADMIN_PASSWORD;
+      if (
+        !user &&
+        envAdminEmail &&
+        envAdminPass &&
+        e === envAdminEmail &&
+        passwordInput === envAdminPass
+      ) {
+        user = await db.user.create({
+          data: {
+            name: "Organizer",
+            email: envAdminEmail,
+            phone: "",
+            passwordHash: await hash(envAdminPass, 12),
+            role: "ADMIN",
+            verified: true,
+          },
+        });
+      }
       const valid = await compare(
-        z.string().max(72).parse(b.password),
+        passwordInput,
         user?.passwordHash ||
           "$2b$12$GqHzZkHRXVFHVoFt7OTqHe2KiORlTnPsrSHFbRdMCYDOO14H5uSJm",
       );
       if (!user || !valid || !["ADMIN", "ORGANIZER"].includes(user.role))
         throw new ApiError(401, "Invalid administrator credentials.");
-      await createSession(user.id);
+      await createSession(user.id, isHttpsRequest(req));
       return NextResponse.json({
         user: publicUser(user),
         isAdmin: true,
@@ -466,7 +555,6 @@ async function handle(
         if (!inv || inv.email !== u.email || inv.status !== "PENDING")
           throw new ApiError(403, "Invitation is unavailable.");
         if (b.accept) {
-          await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${inv.teamId} FOR UPDATE`;
           if ((await tx.member.count({ where: { teamId: inv.teamId } })) >= 4)
             throw new ApiError(409, "This team already has four members.");
           if (await tx.member.findUnique({ where: { userId: u.id } }))
@@ -490,7 +578,6 @@ async function handle(
         });
         if (!member) throw new ApiError(400, "Create or join a team first.");
         const t = member.team;
-        await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${t.id} FOR UPDATE`;
         if (p[1] === "leave") {
           if (t.leaderId === u.id)
             throw new ApiError(
@@ -590,7 +677,6 @@ async function handle(
               "Complete all required project fields before submitting.",
             );
       await db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Team" WHERE id=${m.teamId} FOR UPDATE`;
         const old = await tx.submission.findUnique({
           where: { teamId: m.teamId },
         });
@@ -684,7 +770,6 @@ async function handle(
           throw new ApiError(400, (error as Error).message);
         }
         await db.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT id FROM "Assignment" WHERE "judgeId"=${u.id} AND "submissionId"=${id} FOR UPDATE`;
           const old = await tx.evaluation.findUnique({
             where: {
               judgeId_submissionId: { judgeId: u.id, submissionId: id },
@@ -719,7 +804,8 @@ async function handle(
       const team = await getMemberTeamForUser(u.id);
       if (!team)
         throw new ApiError(400, "Join or authenticate with a team first.");
-      let nextChallengeId = team.challengeId;
+      const ds = findDatasetTeam(team.id);
+      let nextChallengeId = ds?.challengeId || team.challengeId;
       if (!nextChallengeId && typeof b.challengeId === "string" && b.challengeId) {
         const chosen = await db.challenge.findFirst({
           where: { id: b.challengeId, enabled: true },
@@ -731,7 +817,10 @@ async function handle(
           where: { enabled: true },
           orderBy: { id: "asc" },
         });
-        if (firstChallenge) nextChallengeId = firstChallenge.id;
+        nextChallengeId = firstChallenge?.id || "echo";
+      }
+      if (nextChallengeId) {
+        await ensureChallengeInDb(nextChallengeId);
       }
       const updated = await db.team.update({
         where: { id: team.id },
@@ -850,6 +939,7 @@ async function admin(
   const paging = { take: 25, skip: (page - 1) * 25 };
   if (req.method === "GET") {
     if (kind === "overview") {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
       const [
         participants,
         teams,
@@ -859,10 +949,10 @@ async function admin(
         winners,
         certificates,
         pending,
-        profiles,
         challengeCounts,
         statusCounts,
-        registrations,
+        participantRows,
+        submissionRows,
       ] = await Promise.all([
         db.user.count({ where: { role: "PARTICIPANT" } }),
         db.team.count(),
@@ -874,30 +964,63 @@ async function admin(
         db.assignment.count({
           where: { submission: { evaluations: { none: { locked: true } } } },
         }),
-        db.user.count({ where: { registered: true } }),
         db.team.groupBy({ by: ["challengeId"], _count: true }),
         db.submission.groupBy({ by: ["status"], _count: true }),
-        db.$queryRaw`SELECT date_trunc('day', "createdAt") AS date, COUNT(*)::int AS count FROM "User" WHERE "createdAt" > NOW() - INTERVAL '30 days' GROUP BY 1 ORDER BY 1`,
+        db.user.findMany({
+          where: { role: "PARTICIPANT" },
+          select: { profile: true, createdAt: true },
+        }),
+        db.submission.findMany({
+          select: { data: true },
+        }),
       ]);
-      const [
-        pendingRows,
-        profileRows,
-        locations,
-        technology,
-        aiTechnology,
-        cloudTechnology,
-      ] = await Promise.all([
-        db.$queryRaw<
-          { count: number }[]
-        >`SELECT COUNT(*)::int AS count FROM "Assignment" a WHERE NOT EXISTS (SELECT 1 FROM "Evaluation" e WHERE e."judgeId"=a."judgeId" AND e."submissionId"=a."submissionId" AND e.locked=true)`,
-        db.$queryRaw<
-          { count: number }[]
-        >`SELECT COUNT(*)::int AS count FROM "User" WHERE role='PARTICIPANT' AND COALESCE(profile->>'college_organization','') <> '' AND COALESCE(profile->>'city','') <> '' AND COALESCE(profile->>'country','') <> '' AND COALESCE(profile->>'technical_skills','') <> ''`,
-        db.$queryRaw`SELECT COALESCE(NULLIF(profile->>'city',''),'Not provided') AS label, COUNT(*)::int AS count FROM "User" WHERE role='PARTICIPANT' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`,
-        db.$queryRaw`SELECT TRIM(value) AS label, COUNT(*)::int AS count FROM "Submission", LATERAL regexp_split_to_table(COALESCE(data->>'tech_stack',''),',') value WHERE TRIM(value)<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`,
-        db.$queryRaw`SELECT TRIM(value) AS label, COUNT(*)::int AS count FROM "Submission", LATERAL regexp_split_to_table(COALESCE(data->>'ai_technologies',''),',') value WHERE TRIM(value)<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`,
-        db.$queryRaw`SELECT TRIM(value) AS label, COUNT(*)::int AS count FROM "Submission", LATERAL regexp_split_to_table(COALESCE(data->>'cloud_technologies',''),',') value WHERE TRIM(value)<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 15`,
-      ]);
+
+      const regByDay = new Map<string, number>();
+      const locationCounts = new Map<string, number>();
+      let completedProfiles = 0;
+
+      for (const row of participantRows) {
+        if (row.createdAt > thirtyDaysAgo) {
+          const day = row.createdAt.toISOString().slice(0, 10);
+          regByDay.set(day, (regByDay.get(day) || 0) + 1);
+        }
+        const prof = (row.profile as Record<string, unknown>) || {};
+        const org = String(prof.college_organization || "").trim();
+        const city = String(prof.city || "").trim();
+        const country = String(prof.country || "").trim();
+        const skills = String(prof.technical_skills || "").trim();
+        if (org && city && country && skills) completedProfiles++;
+        const cityLabel = city || "Not provided";
+        locationCounts.set(cityLabel, (locationCounts.get(cityLabel) || 0) + 1);
+      }
+
+      const tallyCsvField = (field: string) => {
+        const counts = new Map<string, number>();
+        for (const sub of submissionRows) {
+          const d = (sub.data as Record<string, unknown>) || {};
+          const rawVal = String(d[field] || "");
+          for (const part of rawVal.split(",")) {
+            const label = part.trim();
+            if (label) counts.set(label, (counts.get(label) || 0) + 1);
+          }
+        }
+        return Array.from(counts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 15)
+          .map(([label, count]) => ({ label, count }));
+      };
+
+      const registrations = Array.from(regByDay.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, count]) => ({ date, count }));
+      const locations = Array.from(locationCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([label, count]) => ({ label, count }));
+      const technology = tallyCsvField("tech_stack");
+      const aiTechnology = tallyCsvField("ai_technologies");
+      const cloudTechnology = tallyCsvField("cloud_technologies");
+
       return {
         distributions: {
           "Participant locations": locations,
@@ -910,11 +1033,11 @@ async function admin(
           Teams: teams,
           "Confirmed registrations": registered,
           "Submitted projects": submitted,
-          "Pending reviews": pendingRows[0]?.count || 0,
+          "Pending reviews": pending,
           Finalists: finalists,
           Winners: winners,
           "Certificates issued": certificates,
-          "Completed profiles": profileRows[0]?.count || 0,
+          "Completed profiles": completedProfiles,
         },
         challengeCounts,
         statusCounts,
@@ -1132,9 +1255,8 @@ async function admin(
           end = z.coerce.date().parse(b.end);
         if (end <= start)
           throw new ApiError(400, "Session end must follow its start.");
-        const mentorId=str.parse(b.mentorId);
-        await tx.$queryRaw`SELECT id FROM "Person" WHERE id=${mentorId} FOR UPDATE`;
-        if(await tx.mentorSlot.findFirst({where:{mentorId,start:{lt:end},end:{gt:start},...(id?{id:{not:id}}:{})}}))throw new ApiError(409,'This mentor already has a session during that time.');
+        const mentorId = str.parse(b.mentorId);
+        if (await tx.mentorSlot.findFirst({ where: { mentorId, start: { lt: end }, end: { gt: start }, ...(id ? { id: { not: id } } : {}) } })) throw new ApiError(409, "This mentor already has a session during that time.");
         if(id)await tx.mentorSlot.update({where:{id},data:{mentorId,start,end}});else await tx.mentorSlot.create({data:{mentorId,start,end}});
       }
     } else if (kind === "assignments") {
