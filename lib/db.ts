@@ -1,15 +1,24 @@
 import { PrismaClient } from "@prisma/client";
 
-/** Returns the configured MongoDB Atlas URL from DATABASE_URL or MONGODB_URI. */
-export function databaseUrl(): string {
-  return (
-    process.env.DATABASE_URL?.trim() ||
-    process.env.MONGODB_URI?.trim() ||
-    ""
-  );
+function isMongoUrl(url: string): boolean {
+  return url.startsWith("mongodb://") || url.startsWith("mongodb+srv://");
 }
 
-/** Returns true when a database connection string is configured. */
+/** Returns a valid MongoDB Atlas connection URL from DATABASE_URL, MONGODB_URI, or MONGO_URI. */
+export function databaseUrl(): string {
+  const candidates = [
+    process.env.MONGODB_URI,
+    process.env.MONGO_URI,
+    process.env.DATABASE_URL,
+  ];
+  for (const raw of candidates) {
+    const clean = (raw || "").trim();
+    if (clean && isMongoUrl(clean)) return clean;
+  }
+  return "";
+}
+
+/** Returns true when a MongoDB connection string is configured. */
 export function hasDatabase(): boolean {
   return Boolean(databaseUrl());
 }
@@ -23,13 +32,20 @@ const resolvedUrl = databaseUrl();
 export const db =
   globalDb.prisma && globalDb.prismaUrl === resolvedUrl
     ? globalDb.prisma
-    : new PrismaClient(
-        resolvedUrl
-          ? { datasources: { db: { url: resolvedUrl } } }
-          : undefined,
-      );
+    : resolvedUrl
+      ? new PrismaClient({ datasources: { db: { url: resolvedUrl } } })
+      : (new Proxy(
+          {},
+          {
+            get() {
+              throw new Error(
+                "MongoDB Atlas connection string is not configured.",
+              );
+            },
+          },
+        ) as unknown as PrismaClient);
 
-if (process.env.NODE_ENV !== "production") {
+if (process.env.NODE_ENV !== "production" && resolvedUrl) {
   globalDb.prisma = db;
   globalDb.prismaUrl = resolvedUrl;
 }
