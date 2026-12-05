@@ -3723,10 +3723,53 @@ body {
 .final-sub-links {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin-top: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+.final-receipt-summary {
+  max-width: 720px;
+  margin: 0 auto 22px;
+  padding: 16px 20px;
+  border-radius: 6px;
+  background: #08070d;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.final-sub-body {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.final-sub-title {
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+  color: #f8f7ff;
+  margin-bottom: 4px;
+}
+.final-sub-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #b8b3c9;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.final-sub-link-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.final-sub-link-row > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 .final-member-row {
   display: flex;

@@ -384,10 +384,7 @@ export async function saveFinalSubmission(
 
     const nextName =
       projectName || old?.name || `${team.name} — Final Sprint`;
-    const nextDesc =
-      summary ||
-      old?.description ||
-      "Final sprint submission recorded via TRIVORA Final Portal.";
+    const nextDesc = summary || old?.description || "";
     const nextStatus = lockFinal ? "SUBMITTED" : "DRAFT";
 
     const saved = old

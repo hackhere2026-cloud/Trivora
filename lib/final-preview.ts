@@ -399,9 +399,7 @@ export async function handleFinalDatasetRequest(
     team.submission = {
       id: team.submission?.id || `sub-${team.id}`,
       name: String(b.projectName || `${team.name} — Final Sprint`).trim(),
-      description: String(
-        b.summary || "Final sprint submission recorded via TRIVORA Final Portal.",
-      ).trim(),
+      description: String(b.summary || team.submission?.description || "").trim(),
       status: lockFinal ? "SUBMITTED" : "DRAFT",
       published: false,
       gitRepoUrl,

@@ -827,6 +827,20 @@ function LockedReceiptView({
           </div>
         )}
 
+        {team.submission && (
+          <div className="final-receipt-summary">
+            <span className="mini-label">// PROJECT OVERVIEW</span>
+            <h3 style={{ margin: "6px 0 8px", color: "#f8f7ff" }}>
+              {team.submission.name}
+            </h3>
+            {team.submission.description && (
+              <p className="muted" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                {team.submission.description}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="final-receipt-links">
           <div className="final-link-card">
             <div className="final-link-head">
@@ -938,6 +952,19 @@ function CommunityHandlesRibbon() {
   );
 }
 
+function hasProjectSubmission(t: FinalTeam): boolean {
+  const sub = t.submission;
+  if (!sub) return false;
+  return Boolean(
+    sub.gitRepoUrl ||
+      sub.presentationUrl ||
+      sub.demoVideoUrl ||
+      sub.description.trim() ||
+      sub.status !== "DRAFT" ||
+      (sub.name && sub.name !== `${t.name} — Final Sprint`),
+  );
+}
+
 function AdminFinalView({
   challenges,
   datasetMode,
@@ -1011,8 +1038,11 @@ function AdminFinalView({
         t.floor.toLowerCase().includes(q) ||
         t.leaderPhone.toLowerCase().includes(q) ||
         (t.challenge?.name || "").toLowerCase().includes(q) ||
+        (t.submission?.name || "").toLowerCase().includes(q) ||
+        (t.submission?.description || "").toLowerCase().includes(q) ||
         (t.submission?.gitRepoUrl || "").toLowerCase().includes(q) ||
-        (t.submission?.presentationUrl || "").toLowerCase().includes(q);
+        (t.submission?.presentationUrl || "").toLowerCase().includes(q) ||
+        (t.submission?.demoVideoUrl || "").toLowerCase().includes(q);
       const matchFloor =
         filterFloor === "ALL" || (t.floor || "") === filterFloor;
       const matchChallenge =
@@ -1050,9 +1080,19 @@ function AdminFinalView({
     filterStatus,
   ]);
 
-  const effectivePageSize = pageSize === 0 ? Math.max(1, filtered.length) : pageSize;
-  const totalPages = Math.max(1, Math.ceil(filtered.length / effectivePageSize));
-  const paged = filtered.slice(
+  const submissionsFiltered = useMemo(
+    () => filtered.filter(hasProjectSubmission),
+    [filtered],
+  );
+  const activeList =
+    view === "submissions" ? submissionsFiltered : filtered;
+  const effectivePageSize =
+    pageSize === 0 ? Math.max(1, activeList.length) : pageSize;
+  const totalPages = Math.max(
+    1,
+    Math.ceil(activeList.length / effectivePageSize),
+  );
+  const paged = activeList.slice(
     (page - 1) * effectivePageSize,
     page * effectivePageSize,
   );
@@ -1143,10 +1183,14 @@ function AdminFinalView({
       "ASSIGNED CHALLENGE",
       "CARD REVEAL STATUS",
       "SUBMISSION STATUS",
+      "PROJECT TITLE",
+      "EXECUTIVE SUMMARY",
       "GIT REPO",
-      "PRESENTATION",
+      "PRESENTATION LINK",
+      "DEMO VIDEO LINK",
+      "UPDATED AT",
     ].join(",");
-    const rows = filtered.map((t) =>
+    const rows = activeList.map((t) =>
       [
         t.id,
         t.name,
@@ -1159,8 +1203,12 @@ function AdminFinalView({
         t.challenge?.name || "Unassigned",
         t.trackRevealed ? "REVEALED" : "SEALED",
         t.submission?.status || "NOT_STARTED",
+        t.submission?.name || "",
+        t.submission?.description || "",
         t.submission?.gitRepoUrl || "",
         t.submission?.presentationUrl || "",
+        t.submission?.demoVideoUrl || "",
+        t.submission?.updatedAt || "",
       ]
         .map(esc)
         .join(","),
@@ -1171,7 +1219,7 @@ function AdminFinalView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "trivora-card-reveals.csv";
+    a.download = "trivora-teams-submissions.csv";
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1294,13 +1342,7 @@ function AdminFinalView({
               ["rosters", "Team Rosters"],
               [
                 "submissions",
-                `Live Submissions (${
-                  teams.filter(
-                    (t) =>
-                      t.submission?.gitRepoUrl ||
-                      t.submission?.presentationUrl,
-                  ).length
-                })`,
+                `Live Submissions (${teams.filter(hasProjectSubmission).length})`,
               ],
             ] as const
           ).map(([key, label]) => (
@@ -1308,7 +1350,10 @@ function AdminFinalView({
               key={key}
               type="button"
               className={view === key ? "active" : ""}
-              onClick={() => setView(key)}
+              onClick={() => {
+                setView(key);
+                setPage(1);
+              }}
             >
               {label}
             </button>
@@ -1399,7 +1444,7 @@ function AdminFinalView({
 
         <div className="final-filter-meta">
           <span>
-            Showing {paged.length} of {filtered.length} filtered ({teams.length} total teams)
+            Showing {paged.length} of {activeList.length} matching ({teams.length} total teams)
           </span>
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -1421,7 +1466,7 @@ function AdminFinalView({
               >
                 <option value={25}>25</option>
                 <option value={50}>50</option>
-                <option value={0}>All ({filtered.length})</option>
+                <option value={0}>All ({activeList.length})</option>
               </select>
             </label>
             <button
@@ -1429,7 +1474,7 @@ function AdminFinalView({
               className="small-button"
               onClick={exportRevealCsv}
             >
-              <Download size={12} /> Export Reveal CSV
+              <Download size={12} /> Export CSV
             </button>
             {(search ||
               filterFloor !== "ALL" ||
@@ -1467,8 +1512,7 @@ function AdminFinalView({
                   <th>Challenge</th>
                   <th>Card Reveal</th>
                   <th>Leader & Members</th>
-                  <th>GitHub</th>
-                  <th>Deck</th>
+                  <th>Project & Links</th>
                   <th>Status</th>
                   <th>Score</th>
                   <th>Actions</th>
@@ -1478,6 +1522,7 @@ function AdminFinalView({
                 {paged.map((t) => {
                   const git = safeUrl(t.submission?.gitRepoUrl || "");
                   const ppt = safeUrl(t.submission?.presentationUrl || "");
+                  const demo = safeUrl(t.submission?.demoVideoUrl || "");
                   return (
                     <tr key={t.id}>
                       <td className="accent">{t.id}</td>
@@ -1500,29 +1545,46 @@ function AdminFinalView({
                         </small>
                       </td>
                       <td>
-                        {git ? (
-                          <a
-                            href={git}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-link"
-                          >
-                            Repo <ExternalLink size={11} />
-                          </a>
-                        ) : (
-                          <span className="muted">Pending</span>
-                        )}
-                      </td>
-                      <td>
-                        {ppt ? (
-                          <a
-                            href={ppt}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-link"
-                          >
-                            Deck <ExternalLink size={11} />
-                          </a>
+                        {hasProjectSubmission(t) ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <strong style={{ color: "#f8f7ff", fontSize: 12 }}>
+                              {t.submission?.name || "Untitled Project"}
+                            </strong>
+                            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 11 }}>
+                              {git ? (
+                                <a
+                                  href={git}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-link"
+                                >
+                                  Repo <ExternalLink size={10} />
+                                </a>
+                              ) : (
+                                <span className="muted">No repo</span>
+                              )}
+                              {ppt && (
+                                <a
+                                  href={ppt}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-link"
+                                >
+                                  Deck <ExternalLink size={10} />
+                                </a>
+                              )}
+                              {demo && (
+                                <a
+                                  href={demo}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-link"
+                                >
+                                  Demo <ExternalLink size={10} />
+                                </a>
+                              )}
+                            </div>
+                          </div>
                         ) : (
                           <span className="muted">Pending</span>
                         )}
@@ -1570,7 +1632,7 @@ function AdminFinalView({
                 })}
                 {paged.length === 0 && (
                   <tr>
-                    <td colSpan={11} style={{ textAlign: "center", padding: 36 }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: 36 }}>
                       No matching teams found.
                     </td>
                   </tr>
@@ -1630,50 +1692,117 @@ function AdminFinalView({
 
         {view === "submissions" && (
           <div className="final-cards-grid two">
-            {paged
-              .filter(
-                (t) =>
-                  t.submission?.gitRepoUrl || t.submission?.presentationUrl,
-              )
-              .map((t) => {
-                const git = safeUrl(t.submission?.gitRepoUrl || "");
-                const ppt = safeUrl(t.submission?.presentationUrl || "");
-                return (
-                  <div className="final-admin-card" key={t.id}>
-                    <div className="final-link-head">
-                      <span>
-                        <strong className="accent">{t.id}</strong> · {t.name}
+            {paged.map((t) => {
+              const git = safeUrl(t.submission?.gitRepoUrl || "");
+              const ppt = safeUrl(t.submission?.presentationUrl || "");
+              const demo = safeUrl(t.submission?.demoVideoUrl || "");
+              return (
+                <div className="final-admin-card final-sub-showcase" key={t.id}>
+                  <div className="final-link-head">
+                    <span>
+                      <strong className="accent">{t.id}</strong> · {t.name}
+                    </span>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <span
+                        className={
+                          t.submission?.status && t.submission.status !== "DRAFT"
+                            ? "final-badge-ok"
+                            : "pill"
+                        }
+                      >
+                        {t.submission?.status || "DRAFT"}
                       </span>
-                      <span className="pill">{t.submission?.status}</span>
+                      <button
+                        type="button"
+                        className="small-button"
+                        onClick={() => setEditing(t)}
+                      >
+                        <Edit3 size={12} /> Edit
+                      </button>
                     </div>
-                    <small className="muted">
-                      Track: {t.challenge?.name || "Unassigned"}
-                    </small>
-                    <div className="final-sub-links">
-                      {git && (
+                  </div>
+                  <small className="muted">
+                    {t.challenge?.name || "Unassigned"} · Floor: {t.floor || "—"} · Lead: {t.leaderName}
+                    {t.submission?.updatedAt
+                      ? ` · Updated ${new Date(t.submission.updatedAt).toLocaleString()}`
+                      : ""}
+                  </small>
+                  <div className="final-sub-body">
+                    <div className="final-sub-title">
+                      {t.submission?.name || `${t.name} — Final Sprint`}
+                    </div>
+                    <p className="final-sub-desc">
+                      {t.submission?.description?.trim() ||
+                        "No executive summary entered."}
+                    </p>
+                  </div>
+                  <div className="final-sub-links">
+                    <div className="final-sub-link-row">
+                      <span className="muted">
+                        <Github size={13} /> Repository:
+                      </span>
+                      {git ? (
                         <a
                           href={git}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-link"
                         >
-                          <Github size={13} /> {git}
+                          {git} <ExternalLink size={11} />
                         </a>
+                      ) : (
+                        <span className="muted">Not provided</span>
                       )}
-                      {ppt && (
+                    </div>
+                    <div className="final-sub-link-row">
+                      <span className="muted">
+                        <FileText size={13} /> Presentation:
+                      </span>
+                      {ppt ? (
                         <a
                           href={ppt}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-link"
                         >
-                          <FileText size={13} /> {ppt}
+                          {ppt} <ExternalLink size={11} />
                         </a>
+                      ) : (
+                        <span className="muted">Not provided</span>
+                      )}
+                    </div>
+                    <div className="final-sub-link-row">
+                      <span className="muted">
+                        <Video size={13} /> Live Demo:
+                      </span>
+                      {demo ? (
+                        <a
+                          href={demo}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-link"
+                        >
+                          {demo} <ExternalLink size={11} />
+                        </a>
+                      ) : (
+                        <span className="muted">Not provided</span>
                       )}
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              );
+            })}
+            {paged.length === 0 && (
+              <div
+                className="final-admin-card"
+                style={{ gridColumn: "1 / -1", textAlign: "center", padding: 36 }}
+              >
+                <strong>No project submissions recorded yet.</strong>
+                <p className="muted" style={{ margin: "6px 0 0" }}>
+                  As soon as any team saves a draft or locks their project submission, all details (Project Title, Executive Summary, GitHub Repo, Presentation, and Live Demo) appear here automatically.
+                </p>
+              </div>
+            )}
           </div>
         )}
 
