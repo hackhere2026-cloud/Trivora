@@ -111,7 +111,7 @@ function createInitialTeams(): PreviewTeam[] {
       passcode: ds.password,
       challengeId: assignedChallenge?.id || null,
       challenge: assignedChallenge,
-      trackRevealed: false,
+      trackRevealed: true,
       teamSize: ds.teamSize,
       floor: ds.floor,
       leaderId: `${slug}-lead`,

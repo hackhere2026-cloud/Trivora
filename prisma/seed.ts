@@ -144,6 +144,7 @@ async function main() {
           member2: ds.member2,
           member3: ds.member3,
           challengeId: ds.challengeId,
+          trackRevealed: true,
         },
         update: {
           name: ds.name,
@@ -153,6 +154,7 @@ async function main() {
           member1: ds.member1,
           member2: ds.member2,
           member3: ds.member3,
+          trackRevealed: true,
           ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
         },
       });

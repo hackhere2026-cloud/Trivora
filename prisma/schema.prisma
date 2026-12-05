@@ -50,7 +50,7 @@ model Team {
   challengeId String?
   challenge Challenge? @relation(fields:[challengeId], references:[id])
   passcode String?
-  trackRevealed Boolean @default(false)
+  trackRevealed Boolean @default(true)
   teamSize Int @default(4)
   floor String @default("")
   member1 String @default("")

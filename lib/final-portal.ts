@@ -219,6 +219,7 @@ export async function ensureDatasetTeamInDb(
   });
   if (existing) {
     if (
+      !existing.trackRevealed ||
       (ds.challengeId && !existing.challengeId) ||
       !existing.passcode ||
       existing.floor !== ds.floor
@@ -226,6 +227,7 @@ export async function ensureDatasetTeamInDb(
       return db.team.update({
         where: { id: ds.id },
         data: {
+          trackRevealed: true,
           passcode: existing.passcode || ds.password,
           teamSize: ds.teamSize,
           floor: ds.floor,
@@ -272,8 +274,10 @@ export async function ensureDatasetTeamInDb(
         member2: ds.member2,
         member3: ds.member3,
         challengeId: ds.challengeId,
+        trackRevealed: true,
       },
       update: {
+        trackRevealed: true,
         ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
       },
     });
