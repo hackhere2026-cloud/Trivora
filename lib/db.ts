@@ -4,15 +4,31 @@ function isMongoUrl(url: string): boolean {
   return url.startsWith("mongodb://") || url.startsWith("mongodb+srv://");
 }
 
-/** Returns a valid MongoDB Atlas connection URL from DATABASE_URL, MONGODB_URI, or MONGO_URI. */
+function cleanEnvUrl(raw?: string): string {
+  let s = (raw || "").trim();
+  s = s.replace(/^["']+|["']+$/g, "").trim();
+  s = s.replace(/^[A-Z0-9_]+\s*=\s*/i, "").trim();
+  s = s.replace(/^["']+|["']+$/g, "").trim();
+  return s;
+}
+
+/** Returns a valid MongoDB Atlas connection URL from any supported env variable. */
 export function databaseUrl(): string {
-  const candidates = [
+  const primary = [
     process.env.MONGODB_URI,
     process.env.MONGO_URI,
+    process.env.MONGODB_URL,
+    process.env.MONGO_URL,
+    process.env.ATLAS_URI,
     process.env.DATABASE_URL,
   ];
-  for (const raw of candidates) {
-    const clean = (raw || "").trim();
+  for (const raw of primary) {
+    const clean = cleanEnvUrl(raw);
+    if (clean && isMongoUrl(clean)) return clean;
+  }
+  for (const [key, val] of Object.entries(process.env)) {
+    if (!key.toUpperCase().includes("MONGO")) continue;
+    const clean = cleanEnvUrl(val);
     if (clean && isMongoUrl(clean)) return clean;
   }
   return "";
@@ -23,29 +39,46 @@ export function hasDatabase(): boolean {
   return Boolean(databaseUrl());
 }
 
+/** Safe non-secret diagnostic summary of database environment variables. */
+export function getDbDiagnostic() {
+  const classify = (raw?: string) => {
+    const clean = cleanEnvUrl(raw);
+    if (!clean) return "empty";
+    if (isMongoUrl(clean)) return "mongodb";
+    if (clean.startsWith("postgres")) return "postgresql";
+    return "other";
+  };
+  return {
+    vercelEnv: process.env.VERCEL_ENV || "local",
+    databaseUrl: classify(process.env.DATABASE_URL),
+    mongodbUri: classify(process.env.MONGODB_URI),
+    mongoKeysPresent: Object.keys(process.env).filter((k) =>
+      k.toUpperCase().includes("MONGO"),
+    ),
+  };
+}
+
 const globalDb = globalThis as unknown as {
   prisma?: PrismaClient;
   prismaUrl?: string;
 };
 
-const resolvedUrl = databaseUrl();
-export const db =
-  globalDb.prisma && globalDb.prismaUrl === resolvedUrl
-    ? globalDb.prisma
-    : resolvedUrl
-      ? new PrismaClient({ datasources: { db: { url: resolvedUrl } } })
-      : (new Proxy(
-          {},
-          {
-            get() {
-              throw new Error(
-                "MongoDB Atlas connection string is not configured.",
-              );
-            },
-          },
-        ) as unknown as PrismaClient);
-
-if (process.env.NODE_ENV !== "production" && resolvedUrl) {
-  globalDb.prisma = db;
-  globalDb.prismaUrl = resolvedUrl;
+function getPrismaClient(): PrismaClient {
+  const url = databaseUrl();
+  if (!url) {
+    throw new Error("MongoDB Atlas connection string is not configured.");
+  }
+  if (!globalDb.prisma || globalDb.prismaUrl !== url) {
+    globalDb.prisma = new PrismaClient({ datasources: { db: { url } } });
+    globalDb.prismaUrl = url;
+  }
+  return globalDb.prisma;
 }
+
+export const db = new Proxy({} as PrismaClient, {
+  get(_target, prop) {
+    const client = getPrismaClient();
+    const val = Reflect.get(client, prop, client);
+    return typeof val === "function" ? val.bind(client) : val;
+  },
+});

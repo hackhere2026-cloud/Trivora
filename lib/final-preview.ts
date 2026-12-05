@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError, isHttpsRequest } from "./auth";
 import { challenges, eventDefaults } from "./content";
-import { hasDatabase } from "./db";
+import { getDbDiagnostic, hasDatabase } from "./db";
 import { findDatasetTeam, loadDatasetTeams } from "./dataset";
 import { isMasterCredentials } from "./final-portal";
 import { safeUrl } from "./rules";
@@ -228,6 +228,7 @@ export async function handleFinalDatasetRequest(
   const session = await getSession();
 
   if (route === "final/state" && isGet) {
+    const dbDiagnostic = getDbDiagnostic();
     if (!session)
       return NextResponse.json({
         user: null,
@@ -235,6 +236,7 @@ export async function handleFinalDatasetRequest(
         team: null,
         settings: eventDefaults,
         datasetMode: true,
+        dbDiagnostic,
       });
     const team =
       session.role === "TEAM" && session.teamId
@@ -251,6 +253,7 @@ export async function handleFinalDatasetRequest(
       team: team ? stripTeamSecrets(team) : null,
       settings: eventDefaults,
       datasetMode: true,
+      dbDiagnostic,
     });
   }
 
