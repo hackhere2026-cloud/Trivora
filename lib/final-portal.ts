@@ -331,28 +331,18 @@ export async function saveFinalSubmission(
   if (submissionLocked(settings))
     throw new ApiError(409, "The submission deadline has passed.");
 
-  const rawGit = typeof body.gitRepoUrl === "string" ? body.gitRepoUrl.trim() : "";
-  const rawPpt =
-    typeof body.presentationUrl === "string" ? body.presentationUrl.trim() : "";
-  const rawDemo =
-    typeof body.demoVideoUrl === "string" ? body.demoVideoUrl.trim() : "";
+  const cleanLink = (v: unknown) =>
+    typeof v === "string" ? v.trim().slice(0, 500) : "";
 
-  const gitRepoUrl = safeUrl(rawGit);
-  const presentationUrl = safeUrl(rawPpt);
-  const demoVideoUrl = safeUrl(rawDemo);
-
-  if (rawGit && !gitRepoUrl)
-    throw new ApiError(400, "Enter a valid HTTP/HTTPS GitHub repository URL.");
-  if (rawPpt && !presentationUrl)
-    throw new ApiError(400, "Enter a valid HTTP/HTTPS presentation link.");
-  if (rawDemo && !demoVideoUrl)
-    throw new ApiError(400, "Enter a valid HTTP/HTTPS demo video link.");
+  const gitRepoUrl = cleanLink(body.gitRepoUrl);
+  const presentationUrl = cleanLink(body.presentationUrl);
+  const demoVideoUrl = cleanLink(body.demoVideoUrl);
 
   const lockFinal = Boolean(body.lockFinal);
   if (lockFinal && !gitRepoUrl)
     throw new ApiError(
       400,
-      "A GitHub / Git repository URL is required before locking final submission.",
+      "Enter a GitHub / Git repository link before locking final submission.",
     );
 
   const projectName = z
@@ -463,15 +453,9 @@ export async function adminSaveFinalTeam(
     .parse(body);
 
   const normalizedId = input.id.toUpperCase();
-  const gitUrl = input.gitRepoUrl ? safeUrl(input.gitRepoUrl) : "";
-  const pptUrl = input.presentationUrl ? safeUrl(input.presentationUrl) : "";
-  const demoUrl = input.demoVideoUrl ? safeUrl(input.demoVideoUrl) : "";
-  if (input.gitRepoUrl && !gitUrl)
-    throw new ApiError(400, "Invalid GitHub URL.");
-  if (input.presentationUrl && !pptUrl)
-    throw new ApiError(400, "Invalid presentation URL.");
-  if (input.demoVideoUrl && !demoUrl)
-    throw new ApiError(400, "Invalid demo video URL.");
+  const gitUrl = (input.gitRepoUrl || "").trim();
+  const pptUrl = (input.presentationUrl || "").trim();
+  const demoUrl = (input.demoVideoUrl || "").trim();
 
   const challengeId = input.challengeId ? input.challengeId : null;
   if (challengeId) {

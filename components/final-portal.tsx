@@ -704,7 +704,7 @@ function TeamFinalView({
             <label className="field">
               <span>Live Demo / Video URL (Optional)</span>
               <input
-                type="url"
+                type="text"
                 value={demoVideoUrl}
                 onChange={(e) => setDemoVideoUrl(e.target.value)}
                 placeholder="https://your-demo.vercel.app or YouTube/Loom link"
@@ -729,7 +729,7 @@ function TeamFinalView({
                 lock)
               </span>
               <input
-                type="url"
+                type="text"
                 required
                 value={gitRepoUrl}
                 onChange={(e) => setGitRepoUrl(e.target.value)}
@@ -741,7 +741,7 @@ function TeamFinalView({
                 <FileText size={13} /> Presentation / Drive Link (Optional)
               </span>
               <input
-                type="url"
+                type="text"
                 value={presentationUrl}
                 onChange={(e) => setPresentationUrl(e.target.value)}
                 placeholder="https://docs.google.com/presentation/d/..."
@@ -783,6 +783,33 @@ function TeamFinalView({
   );
 }
 
+function SubmissionLinkValue({
+  raw,
+  label,
+  fallback = "Not provided",
+}: {
+  raw?: string;
+  label?: string;
+  fallback?: string;
+}) {
+  const val = (raw || "").trim();
+  if (!val) return <span className="muted">{fallback}</span>;
+  const href = safeUrl(val);
+  if (href) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-link"
+      >
+        {label || href} <ExternalLink size={11} />
+      </a>
+    );
+  }
+  return <span style={{ color: "#e5e3f5", overflowWrap: "anywhere" }}>{val}</span>;
+}
+
 function LockedReceiptView({
   team,
   onSignOut,
@@ -790,9 +817,12 @@ function LockedReceiptView({
   team: FinalTeam;
   onSignOut: () => void;
 }) {
-  const git = safeUrl(team.submission?.gitRepoUrl || "");
-  const ppt = safeUrl(team.submission?.presentationUrl || "");
-  const demo = safeUrl(team.submission?.demoVideoUrl || "");
+  const rawGit = (team.submission?.gitRepoUrl || "").trim();
+  const rawPpt = (team.submission?.presentationUrl || "").trim();
+  const rawDemo = (team.submission?.demoVideoUrl || "").trim();
+  const gitHref = safeUrl(rawGit);
+  const pptHref = safeUrl(rawPpt);
+  const demoHref = safeUrl(rawDemo);
 
   return (
     <div className="final-container">
@@ -864,10 +894,10 @@ function LockedReceiptView({
               </span>
               <span className="pill">Recorded</span>
             </div>
-            <p className="final-truncate">{git || "Not provided"}</p>
-            {git && (
+            <p className="final-truncate">{rawGit || "Not provided"}</p>
+            {gitHref && (
               <a
-                href={git}
+                href={gitHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-link"
@@ -884,10 +914,10 @@ function LockedReceiptView({
               </span>
               <span className="pill">Optional</span>
             </div>
-            <p className="final-truncate">{ppt || "Not provided"}</p>
-            {ppt && (
+            <p className="final-truncate">{rawPpt || "Not provided"}</p>
+            {pptHref && (
               <a
-                href={ppt}
+                href={pptHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-link"
@@ -904,10 +934,10 @@ function LockedReceiptView({
               </span>
               <span className="pill">Optional</span>
             </div>
-            <p className="final-truncate">{demo || "Not provided"}</p>
-            {demo && (
+            <p className="final-truncate">{rawDemo || "Not provided"}</p>
+            {demoHref && (
               <a
-                href={demo}
+                href={demoHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-link"
@@ -1535,9 +1565,9 @@ function AdminFinalView({
               </thead>
               <tbody>
                 {paged.map((t) => {
-                  const git = safeUrl(t.submission?.gitRepoUrl || "");
-                  const ppt = safeUrl(t.submission?.presentationUrl || "");
-                  const demo = safeUrl(t.submission?.demoVideoUrl || "");
+                  const hasGit = Boolean(t.submission?.gitRepoUrl?.trim());
+                  const hasPpt = Boolean(t.submission?.presentationUrl?.trim());
+                  const hasDemo = Boolean(t.submission?.demoVideoUrl?.trim());
                   return (
                     <tr key={t.id}>
                       <td className="accent">{t.id}</td>
@@ -1566,37 +1596,25 @@ function AdminFinalView({
                               {t.submission?.name || "Untitled Project"}
                             </strong>
                             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 11 }}>
-                              {git ? (
-                                <a
-                                  href={git}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-link"
-                                >
-                                  Repo <ExternalLink size={10} />
-                                </a>
+                              {hasGit ? (
+                                <SubmissionLinkValue
+                                  raw={t.submission?.gitRepoUrl}
+                                  label="Repo"
+                                />
                               ) : (
                                 <span className="muted">No repo</span>
                               )}
-                              {ppt && (
-                                <a
-                                  href={ppt}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-link"
-                                >
-                                  Deck <ExternalLink size={10} />
-                                </a>
+                              {hasPpt && (
+                                <SubmissionLinkValue
+                                  raw={t.submission?.presentationUrl}
+                                  label="Deck"
+                                />
                               )}
-                              {demo && (
-                                <a
-                                  href={demo}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-link"
-                                >
-                                  Demo <ExternalLink size={10} />
-                                </a>
+                              {hasDemo && (
+                                <SubmissionLinkValue
+                                  raw={t.submission?.demoVideoUrl}
+                                  label="Demo"
+                                />
                               )}
                             </div>
                           </div>
@@ -1708,9 +1726,6 @@ function AdminFinalView({
         {view === "submissions" && (
           <div className="final-cards-grid two">
             {paged.map((t) => {
-              const git = safeUrl(t.submission?.gitRepoUrl || "");
-              const ppt = safeUrl(t.submission?.presentationUrl || "");
-              const demo = safeUrl(t.submission?.demoVideoUrl || "");
               return (
                 <div className="final-admin-card final-sub-showcase" key={t.id}>
                   <div className="final-link-head">
@@ -1756,52 +1771,19 @@ function AdminFinalView({
                       <span className="muted">
                         <Github size={13} /> Repository:
                       </span>
-                      {git ? (
-                        <a
-                          href={git}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-link"
-                        >
-                          {git} <ExternalLink size={11} />
-                        </a>
-                      ) : (
-                        <span className="muted">Not provided</span>
-                      )}
+                      <SubmissionLinkValue raw={t.submission?.gitRepoUrl} />
                     </div>
                     <div className="final-sub-link-row">
                       <span className="muted">
                         <FileText size={13} /> Presentation:
                       </span>
-                      {ppt ? (
-                        <a
-                          href={ppt}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-link"
-                        >
-                          {ppt} <ExternalLink size={11} />
-                        </a>
-                      ) : (
-                        <span className="muted">Not provided</span>
-                      )}
+                      <SubmissionLinkValue raw={t.submission?.presentationUrl} />
                     </div>
                     <div className="final-sub-link-row">
                       <span className="muted">
                         <Video size={13} /> Live Demo:
                       </span>
-                      {demo ? (
-                        <a
-                          href={demo}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-link"
-                        >
-                          {demo} <ExternalLink size={11} />
-                        </a>
-                      ) : (
-                        <span className="muted">Not provided</span>
-                      )}
+                      <SubmissionLinkValue raw={t.submission?.demoVideoUrl} />
                     </div>
                   </div>
                 </div>
@@ -2150,7 +2132,7 @@ function TeamEditModal({
           <label className="field">
             <span>GitHub Repository URL</span>
             <input
-              type="url"
+              type="text"
               value={gitRepoUrl}
               onChange={(e) => setGitRepoUrl(e.target.value)}
               placeholder="https://github.com/..."
@@ -2160,7 +2142,7 @@ function TeamEditModal({
             <label className="field">
               <span>Presentation Link</span>
               <input
-                type="url"
+                type="text"
                 value={presentationUrl}
                 onChange={(e) => setPresentationUrl(e.target.value)}
                 placeholder="https://docs.google.com/..."
@@ -2169,7 +2151,7 @@ function TeamEditModal({
             <label className="field">
               <span>Demo Video URL</span>
               <input
-                type="url"
+                type="text"
                 value={demoVideoUrl}
                 onChange={(e) => setDemoVideoUrl(e.target.value)}
                 placeholder="https://..."

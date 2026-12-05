@@ -384,20 +384,16 @@ export async function handleFinalDatasetRequest(
         409,
         "Final submission is already locked. Contact an organizer if changes are required.",
       );
-    const gitRepoUrl = safeUrl(b.gitRepoUrl);
-    const presentationUrl = safeUrl(b.presentationUrl);
-    const demoVideoUrl = safeUrl(b.demoVideoUrl);
-    if (b.gitRepoUrl && !gitRepoUrl)
-      throw new ApiError(400, "Enter a valid HTTP/HTTPS GitHub repository URL.");
-    if (b.presentationUrl && !presentationUrl)
-      throw new ApiError(400, "Enter a valid HTTP/HTTPS presentation link.");
-    if (b.demoVideoUrl && !demoVideoUrl)
-      throw new ApiError(400, "Enter a valid HTTP/HTTPS demo video link.");
+    const cleanLink = (v: unknown) =>
+      typeof v === "string" ? v.trim().slice(0, 500) : "";
+    const gitRepoUrl = cleanLink(b.gitRepoUrl);
+    const presentationUrl = cleanLink(b.presentationUrl);
+    const demoVideoUrl = cleanLink(b.demoVideoUrl);
     const lockFinal = Boolean(b.lockFinal);
     if (lockFinal && !gitRepoUrl)
       throw new ApiError(
         400,
-        "A GitHub / Git repository URL is required before locking final submission.",
+        "Enter a GitHub / Git repository link before locking final submission.",
       );
     team.submission = {
       id: team.submission?.id || `sub-${team.id}`,
@@ -438,9 +434,11 @@ export async function handleFinalDatasetRequest(
     const challenge =
       (challengeId && challenges.find((c) => c.id === challengeId)) || null;
     const existing = store.teams.find((t) => t.id === id);
-    const gitRepoUrl = b.gitRepoUrl ? safeUrl(b.gitRepoUrl) : "";
-    const presentationUrl = b.presentationUrl ? safeUrl(b.presentationUrl) : "";
-    const demoVideoUrl = b.demoVideoUrl ? safeUrl(b.demoVideoUrl) : "";
+    const cleanLink = (v: unknown) =>
+      typeof v === "string" ? v.trim().slice(0, 500) : "";
+    const gitRepoUrl = cleanLink(b.gitRepoUrl);
+    const presentationUrl = cleanLink(b.presentationUrl);
+    const demoVideoUrl = cleanLink(b.demoVideoUrl);
 
     if (existing) {
       existing.name = String(b.name || existing.name);
