@@ -66,27 +66,38 @@ async function main() {
         },
         update: {},
       });
-    for (const [i, r] of rewardDefaults.entries())
-      await db.content.upsert({
-        where: { id: `reward-${i}` },
-        create: {
-          id: `reward-${i}`,
-          kind: "rewards",
-          title: r.title,
-          data: {
-            badge: r.badge,
-            description: r.description,
-            amount: r.amount,
-            featured: r.featured,
-            perks: "",
-            sponsor: "",
-            icon: "trophy",
-          },
-          order: i,
-        },
-        update: {},
-      });
   }
+  for (const [i, r] of rewardDefaults.entries())
+    await db.content.upsert({
+      where: { id: `reward-${i}` },
+      create: {
+        id: `reward-${i}`,
+        kind: "rewards",
+        title: r.title,
+        data: {
+          badge: r.badge,
+          description: r.description,
+          amount: r.amount,
+          featured: r.featured,
+          perks: "",
+          sponsor: "",
+          icon: "trophy",
+        },
+        order: i,
+      },
+      update: {
+        title: r.title,
+        data: {
+          badge: r.badge,
+          description: r.description,
+          amount: r.amount,
+          featured: r.featured,
+          perks: "",
+          sponsor: "",
+          icon: "trophy",
+        },
+      },
+    });
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     if (process.env.ADMIN_PASSWORD.length < 12)
       throw Error("Admin password must have at least 12 characters");

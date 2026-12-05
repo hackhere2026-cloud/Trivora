@@ -229,7 +229,7 @@ export const rewardDefaults = [
   {
     badge: "ONE OVERALL PRIZE",
     title: "Overall Winner",
-    amount: "₹30,000",
+    amount: "₹50,000",
     description: "One overall cash prize across both challenges.",
     featured: true,
   },
