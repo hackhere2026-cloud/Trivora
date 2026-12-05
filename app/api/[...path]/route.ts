@@ -804,6 +804,9 @@ async function handle(
       const team = await getMemberTeamForUser(u.id);
       if (!team)
         throw new ApiError(400, "Join or authenticate with a team first.");
+      if (team.trackRevealed && team.challengeId) {
+        return NextResponse.json({ team: serializeFinalTeam(team, false) });
+      }
       const ds = findDatasetTeam(team.id);
       let nextChallengeId = ds?.challengeId || team.challengeId;
       if (!nextChallengeId && typeof b.challengeId === "string" && b.challengeId) {

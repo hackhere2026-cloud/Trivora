@@ -58,19 +58,22 @@ export function normalizeDigits(value: string) {
 
 /** Generates candidate Team ID formats for tolerant lookup (e.g. TRV001 / TRV-2026-001). */
 export function normalizeTeamIdCandidates(query: string): string[] {
-  const q = query.trim().toLowerCase();
+  const raw = query.trim();
+  const q = raw.toLowerCase();
   const clean = q.replace(/[\s\-_]/g, "");
-  const set = new Set<string>([q, clean]);
-  const match = clean.match(/^(trv|quan|qtx)?(\d+)$/);
+  const set = new Set<string>([raw, q, q.toUpperCase(), clean, clean.toUpperCase()]);
+  const match = clean.match(/^(triv|trv|quan|qtx)?(\d+)$/);
   if (match) {
     const num = parseInt(match[2], 10);
     if (!Number.isNaN(num)) {
       const p3 = String(num).padStart(3, "0");
       const p4 = String(num).padStart(4, "0");
-      for (const prefix of ["trv", "trv-2026-", "trv2026", "quan", "qtx"]) {
-        set.add(prefix + p3);
-        set.add(prefix + p4);
-        set.add(prefix + String(num));
+      for (const prefix of ["triv", "trv", "trv-2026-", "trv2026", "quan", "qtx"]) {
+        for (const numPart of [p3, p4, String(num)]) {
+          const val = prefix + numPart;
+          set.add(val);
+          set.add(val.toUpperCase());
+        }
       }
     }
   }

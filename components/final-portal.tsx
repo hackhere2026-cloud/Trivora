@@ -211,6 +211,19 @@ export function FinalPortal({ data }: { data: PublicData }) {
     loadState();
   }, [loadState]);
 
+  useEffect(() => {
+    if (isAdmin || !team || team.trackRevealed) return;
+    const sync = () => {
+      if (document.visibilityState === "visible") loadState();
+    };
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [isAdmin, team, loadState]);
+
   async function signOut() {
     setError("");
     setMessage("");
@@ -231,7 +244,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
       {!data.connected && !datasetMode && (
         <div className="final-banner">
           <Notice
-            message="Database connection is not active on this host. Live authentication and submissions require PostgreSQL."
+            message="Database connection is not active on this host. Live authentication and submissions require MongoDB Atlas."
             error
           />
         </div>
