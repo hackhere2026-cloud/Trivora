@@ -586,6 +586,8 @@ function TeamFinalView({
     team.submission?.demoVideoUrl || "",
   );
   const [saving, setSaving] = useState(false);
+  const [formNotice, setFormNotice] = useState("");
+  const [formError, setFormError] = useState("");
 
   async function handleReveal(challengeId?: string) {
     setError("");
@@ -613,6 +615,8 @@ function TeamFinalView({
     setSaving(true);
     setError("");
     setMessage("");
+    setFormError("");
+    setFormNotice("");
     try {
       const res = await api("final/submit", {
         projectName,
@@ -623,13 +627,15 @@ function TeamFinalView({
         lockFinal,
       });
       if (res.team) onTeamUpdate(res.team);
-      setMessage(
-        lockFinal
-          ? "Final project locked and submitted for jury evaluation."
-          : "Draft saved to TRIVORA database.",
-      );
+      const okMsg = lockFinal
+        ? "Final project locked and submitted for jury evaluation."
+        : `Draft saved at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} — you can keep editing anytime before locking.`;
+      setMessage(okMsg);
+      setFormNotice(okMsg);
     } catch (ex) {
-      setError((ex as Error).message);
+      const errMsg = (ex as Error).message;
+      setError(errMsg);
+      setFormError(errMsg);
     } finally {
       setSaving(false);
     }
@@ -746,6 +752,15 @@ function TeamFinalView({
             </label>
           </div>
 
+          {formError && <Notice message={formError} error />}
+          {formNotice && <Notice message={formNotice} />}
+          {!formNotice && !formError && team.submission?.updatedAt && (
+            <p className="muted" style={{ fontSize: 12, margin: "4px 0 12px" }}>
+              Last saved draft:{" "}
+              {new Date(team.submission.updatedAt).toLocaleString()}
+            </p>
+          )}
+
           <div className="action-row">
             <button
               type="button"
@@ -753,7 +768,7 @@ function TeamFinalView({
               onClick={() => handleSave(false)}
               className="button secondary"
             >
-              Save Draft
+              {saving ? "Saving..." : "Save Draft"}
             </button>
             <button type="submit" disabled={saving} className="button primary">
               {saving ? "Submitting..." : "Lock & Submit Final Project"}

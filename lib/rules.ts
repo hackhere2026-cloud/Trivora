@@ -35,8 +35,10 @@ export function submissionLocked(
 }
 export function safeUrl(value: unknown) {
   if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
   try {
-    const u = new URL(value);
+    const u = new URL(trimmed);
     return ["https:", "http:"].includes(u.protocol) ? u.toString() : "";
   } catch {
     return "";

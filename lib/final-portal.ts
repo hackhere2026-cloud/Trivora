@@ -331,15 +331,21 @@ export async function saveFinalSubmission(
   if (submissionLocked(settings))
     throw new ApiError(409, "The submission deadline has passed.");
 
-  const gitRepoUrl = safeUrl(body.gitRepoUrl);
-  const presentationUrl = safeUrl(body.presentationUrl);
-  const demoVideoUrl = safeUrl(body.demoVideoUrl);
+  const rawGit = typeof body.gitRepoUrl === "string" ? body.gitRepoUrl.trim() : "";
+  const rawPpt =
+    typeof body.presentationUrl === "string" ? body.presentationUrl.trim() : "";
+  const rawDemo =
+    typeof body.demoVideoUrl === "string" ? body.demoVideoUrl.trim() : "";
 
-  if (body.gitRepoUrl && !gitRepoUrl)
+  const gitRepoUrl = safeUrl(rawGit);
+  const presentationUrl = safeUrl(rawPpt);
+  const demoVideoUrl = safeUrl(rawDemo);
+
+  if (rawGit && !gitRepoUrl)
     throw new ApiError(400, "Enter a valid HTTP/HTTPS GitHub repository URL.");
-  if (body.presentationUrl && !presentationUrl)
+  if (rawPpt && !presentationUrl)
     throw new ApiError(400, "Enter a valid HTTP/HTTPS presentation link.");
-  if (body.demoVideoUrl && !demoVideoUrl)
+  if (rawDemo && !demoVideoUrl)
     throw new ApiError(400, "Enter a valid HTTP/HTTPS demo video link.");
 
   const lockFinal = Boolean(body.lockFinal);
