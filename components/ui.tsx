@@ -307,6 +307,7 @@ export function Notice({
 export async function api(path: string, data?: unknown) {
   const res = await fetch("/api/" + path, {
     method: data === undefined ? "GET" : "POST",
+    cache: "no-store",
     headers: data === undefined ? {} : { "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });

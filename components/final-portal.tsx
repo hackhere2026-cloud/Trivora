@@ -264,6 +264,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
       {isAdmin ? (
         <AdminFinalView
           challenges={data.challenges}
+          datasetMode={datasetMode}
           onSignOut={signOut}
           setError={setError}
           setMessage={setMessage}
@@ -285,8 +286,13 @@ export function FinalPortal({ data }: { data: PublicData }) {
       ) : (
         <FinalAuthGate
           canSubmit={data.connected || datasetMode}
-          onSuccess={({ isAdmin: adminFlag, team: nextTeam }) => {
+          onSuccess={({
+            isAdmin: adminFlag,
+            team: nextTeam,
+            datasetMode: dm,
+          }) => {
             setError("");
+            setDatasetMode(Boolean(dm));
             setIsAdmin(adminFlag);
             setTeam(nextTeam);
           }}
@@ -301,7 +307,11 @@ function FinalAuthGate({
   onSuccess,
 }: {
   canSubmit: boolean;
-  onSuccess: (res: { isAdmin: boolean; team: FinalTeam | null }) => void;
+  onSuccess: (res: {
+    isAdmin: boolean;
+    team: FinalTeam | null;
+    datasetMode?: boolean;
+  }) => void;
 }) {
   const [mode, setMode] = useState<"team" | "admin">("team");
   const [identifier, setIdentifier] = useState("");
@@ -316,17 +326,25 @@ function FinalAuthGate({
     setErr("");
     try {
       if (mode === "admin") {
-        await api("final/auth/admin", {
+        const res = await api("final/auth/admin", {
           email: identifier,
           password: secret,
         });
-        onSuccess({ isAdmin: true, team: null });
+        onSuccess({
+          isAdmin: true,
+          team: null,
+          datasetMode: Boolean(res.datasetMode),
+        });
       } else {
         const res = await api("final/auth/team", {
           teamId: identifier,
           passcode: secret,
         });
-        onSuccess({ isAdmin: Boolean(res.isAdmin), team: res.team || null });
+        onSuccess({
+          isAdmin: Boolean(res.isAdmin),
+          team: res.team || null,
+          datasetMode: Boolean(res.datasetMode),
+        });
       }
     } catch (ex) {
       setErr((ex as Error).message);
@@ -922,11 +940,13 @@ function CommunityHandlesRibbon() {
 
 function AdminFinalView({
   challenges,
+  datasetMode,
   onSignOut,
   setError,
   setMessage,
 }: {
   challenges: ChallengeData[];
+  datasetMode: boolean;
   onSignOut: () => void;
   setError: (s: string) => void;
   setMessage: (s: string) => void;
@@ -1192,6 +1212,16 @@ function AdminFinalView({
               <span className="status-dot" /> LIVE SYNC{" "}
               {lastSync ? `(${lastSync})` : "ACTIVE"}
             </span>
+            {datasetMode ? (
+              <span
+                className="pill"
+                style={{ borderColor: "#f59e0b80", color: "#fbbf24" }}
+              >
+                MEMORY FALLBACK (SET MONGODB_URI ON VERCEL)
+              </span>
+            ) : (
+              <span className="final-badge-ok">MONGODB ATLAS LIVE</span>
+            )}
           </div>
           <h1 style={{ marginTop: 10 }}>
             TRIVORA <span className="accent">Final Control Center</span>
