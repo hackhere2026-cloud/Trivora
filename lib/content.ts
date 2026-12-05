@@ -132,6 +132,7 @@ export const eventDefaults = {
   completedDate: "",
   leaderboardEnabled: false,
   resultsReleased: false,
+  finalSubmitEnabled: false,
   venue: "Coming soon",
   fee: "To be announced",
   socials: [],

@@ -191,6 +191,9 @@ export function FinalPortal({ data }: { data: PublicData }) {
   const [datasetMode, setDatasetMode] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [team, setTeam] = useState<FinalTeam | null>(null);
+  const [finalSubmitEnabled, setFinalSubmitEnabled] = useState(
+    Boolean((data.settings as Record<string, unknown>).finalSubmitEnabled),
+  );
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -200,6 +203,13 @@ export function FinalPortal({ data }: { data: PublicData }) {
       setDatasetMode(Boolean(res.datasetMode || res.previewMode));
       setIsAdmin(Boolean(res.isAdmin));
       setTeam(res.team || null);
+      if (res.settings && typeof res.settings === "object") {
+        setFinalSubmitEnabled(
+          Boolean(
+            (res.settings as Record<string, unknown>).finalSubmitEnabled,
+          ),
+        );
+      }
       setError("");
     } catch (e) {
       if (data.connected) setError((e as Error).message);
@@ -213,7 +223,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
   }, [loadState]);
 
   useEffect(() => {
-    if (isAdmin || !team || team.trackRevealed) return;
+    if (isAdmin || !team) return;
     const sync = () => {
       if (document.visibilityState === "visible") loadState();
     };
@@ -265,6 +275,8 @@ export function FinalPortal({ data }: { data: PublicData }) {
         <AdminFinalView
           challenges={data.challenges}
           datasetMode={datasetMode}
+          finalSubmitEnabled={finalSubmitEnabled}
+          onToggleSubmitEnabled={setFinalSubmitEnabled}
           onSignOut={signOut}
           setError={setError}
           setMessage={setMessage}
@@ -277,6 +289,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
             key={team.id}
             team={team}
             challenges={data.challenges}
+            finalSubmitEnabled={finalSubmitEnabled}
             onTeamUpdate={setTeam}
             onSignOut={signOut}
             setError={setError}
@@ -560,6 +573,7 @@ function TeamDetailsSection({ team }: { team: FinalTeam }) {
 function TeamFinalView({
   team,
   challenges,
+  finalSubmitEnabled,
   onTeamUpdate,
   onSignOut,
   setError,
@@ -567,6 +581,7 @@ function TeamFinalView({
 }: {
   team: FinalTeam;
   challenges: ChallengeData[];
+  finalSubmitEnabled: boolean;
   onTeamUpdate: (t: FinalTeam) => void;
   onSignOut: () => void;
   setError: (s: string) => void;
@@ -687,6 +702,7 @@ function TeamFinalView({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!finalSubmitEnabled) return;
             handleSave(true);
           }}
           className="final-submit-form"
@@ -761,6 +777,20 @@ function TeamFinalView({
             </p>
           )}
 
+          {!finalSubmitEnabled && (
+            <p
+              className="muted"
+              style={{
+                fontSize: 12,
+                margin: "6px 0 12px",
+                color: "#fbbf24",
+              }}
+            >
+              Final Lock &amp; Submit is currently disabled by organizers — use{" "}
+              <strong>Save Draft</strong> to save and update your project anytime.
+            </p>
+          )}
+
           <div className="action-row">
             <button
               type="button"
@@ -770,9 +800,27 @@ function TeamFinalView({
             >
               {saving ? "Saving..." : "Save Draft"}
             </button>
-            <button type="submit" disabled={saving} className="button primary">
-              {saving ? "Submitting..." : "Lock & Submit Final Project"}
-              <ArrowUpRight size={16} />
+            <button
+              type="submit"
+              disabled={saving || !finalSubmitEnabled}
+              className="button primary"
+              title={
+                finalSubmitEnabled
+                  ? "Lock and submit your final project"
+                  : "Currently disabled by organizers — save a draft instead"
+              }
+              style={
+                !finalSubmitEnabled
+                  ? { opacity: 0.45, cursor: "not-allowed" }
+                  : undefined
+              }
+            >
+              {saving
+                ? "Submitting..."
+                : finalSubmitEnabled
+                  ? "Lock & Submit Final Project"
+                  : "Lock & Submit (Disabled)"}
+              {finalSubmitEnabled ? <ArrowUpRight size={16} /> : <Lock size={15} />}
             </button>
           </div>
         </form>
@@ -1013,12 +1061,16 @@ function hasProjectSubmission(t: FinalTeam): boolean {
 function AdminFinalView({
   challenges,
   datasetMode,
+  finalSubmitEnabled,
+  onToggleSubmitEnabled,
   onSignOut,
   setError,
   setMessage,
 }: {
   challenges: ChallengeData[];
   datasetMode: boolean;
+  finalSubmitEnabled: boolean;
+  onToggleSubmitEnabled: (v: boolean) => void;
   onSignOut: () => void;
   setError: (s: string) => void;
   setMessage: (s: string) => void;
@@ -1036,6 +1088,7 @@ function AdminFinalView({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [syncing, setSyncing] = useState(false);
+  const [togglingSubmit, setTogglingSubmit] = useState(false);
   const [lastSync, setLastSync] = useState("");
   const [editing, setEditing] = useState<FinalTeam | null>(null);
   const [creating, setCreating] = useState(false);
@@ -1046,6 +1099,9 @@ function AdminFinalView({
     try {
       const res = await api("final/admin/teams");
       setTeams(res.teams || []);
+      if (typeof res.finalSubmitEnabled === "boolean") {
+        onToggleSubmitEnabled(res.finalSubmitEnabled);
+      }
       setLastSync(new Date().toLocaleTimeString());
       if (manual) setMessage("Teams database synced.");
     } catch (ex) {
@@ -1053,7 +1109,35 @@ function AdminFinalView({
     } finally {
       if (manual) setSyncing(false);
     }
-  }, [setError, setMessage]);
+  }, [onToggleSubmitEnabled, setError, setMessage]);
+
+  async function toggleFinalSubmitLock() {
+    const next = !finalSubmitEnabled;
+    if (
+      !confirm(
+        next
+          ? "Open Lock & Submit for all teams now?"
+          : "Disable Lock & Submit for all teams (Draft saving stays open)?",
+      )
+    )
+      return;
+    setTogglingSubmit(true);
+    setError("");
+    try {
+      const res = await api("final/admin/toggle-submit", { enabled: next });
+      const val = Boolean(res.finalSubmitEnabled);
+      onToggleSubmitEnabled(val);
+      setMessage(
+        val
+          ? "Lock & Submit is now OPEN for all teams."
+          : "Lock & Submit is now DISABLED for all teams (Save Draft remains open).",
+      );
+    } catch (ex) {
+      setError((ex as Error).message);
+    } finally {
+      setTogglingSubmit(false);
+    }
+  }
 
   useEffect(() => {
     fetchTeams(false);
@@ -1315,6 +1399,16 @@ function AdminFinalView({
             ) : (
               <span className="final-badge-ok">MONGODB ATLAS LIVE</span>
             )}
+            <span
+              className={finalSubmitEnabled ? "final-badge-ok" : "pill"}
+              style={
+                !finalSubmitEnabled
+                  ? { borderColor: "#f59e0b80", color: "#fbbf24" }
+                  : undefined
+              }
+            >
+              LOCK &amp; SUBMIT: {finalSubmitEnabled ? "OPEN" : "DISABLED"}
+            </span>
           </div>
           <h1 style={{ marginTop: 10 }}>
             TRIVORA <span className="accent">Final Control Center</span>
@@ -1322,6 +1416,21 @@ function AdminFinalView({
         </div>
 
         <div className="final-top-actions">
+          <button
+            type="button"
+            onClick={toggleFinalSubmitLock}
+            disabled={togglingSubmit}
+            className={
+              "small-button " + (finalSubmitEnabled ? "danger" : "primary-pill")
+            }
+          >
+            <Lock size={13} />{" "}
+            {togglingSubmit
+              ? "Updating..."
+              : finalSubmitEnabled
+                ? "Disable Lock & Submit"
+                : "Open Lock & Submit"}
+          </button>
           <button
             type="button"
             onClick={() => fetchTeams(true)}

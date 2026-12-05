@@ -61,6 +61,7 @@ type PreviewSession = {
 
 type PreviewStore = {
   teams: PreviewTeam[];
+  finalSubmitEnabled: boolean;
 };
 
 const COOKIE_NAME = "trivora_final_session";
@@ -133,8 +134,12 @@ function getStore(): PreviewStore {
   if (!g.__trivoraFinalDatasetStore) {
     g.__trivoraFinalDatasetStore = {
       teams: createInitialTeams(),
+      finalSubmitEnabled: false,
     };
   } else {
+    if (typeof g.__trivoraFinalDatasetStore.finalSubmitEnabled !== "boolean") {
+      g.__trivoraFinalDatasetStore.finalSubmitEnabled = false;
+    }
     for (const team of g.__trivoraFinalDatasetStore.teams) {
       if (!team.challengeId) {
         const ds = findDatasetTeam(team.id);
@@ -229,12 +234,16 @@ export async function handleFinalDatasetRequest(
 
   if (route === "final/state" && isGet) {
     const dbDiagnostic = getDbDiagnostic();
+    const currentSettings = {
+      ...eventDefaults,
+      finalSubmitEnabled: Boolean(store.finalSubmitEnabled),
+    };
     if (!session)
       return NextResponse.json({
         user: null,
         isAdmin: false,
         team: null,
-        settings: eventDefaults,
+        settings: currentSettings,
         datasetMode: true,
         dbDiagnostic,
       });
@@ -251,7 +260,7 @@ export async function handleFinalDatasetRequest(
       },
       isAdmin: session.role === "ADMIN",
       team: team ? stripTeamSecrets(team) : null,
-      settings: eventDefaults,
+      settings: currentSettings,
       datasetMode: true,
       dbDiagnostic,
     });
@@ -390,6 +399,11 @@ export async function handleFinalDatasetRequest(
     const presentationUrl = cleanLink(b.presentationUrl);
     const demoVideoUrl = cleanLink(b.demoVideoUrl);
     const lockFinal = Boolean(b.lockFinal);
+    if (lockFinal && !store.finalSubmitEnabled)
+      throw new ApiError(
+        403,
+        "Lock & Submit is currently disabled by organizers. You can continue saving drafts.",
+      );
     if (lockFinal && !gitRepoUrl)
       throw new ApiError(
         400,
@@ -417,7 +431,15 @@ export async function handleFinalDatasetRequest(
   if (route === "final/admin/teams" && isGet)
     return NextResponse.json({
       teams: [...store.teams].sort((a, b) => a.id.localeCompare(b.id)),
+      finalSubmitEnabled: Boolean(store.finalSubmitEnabled),
     });
+
+  if (route === "final/admin/toggle-submit" && !isGet) {
+    store.finalSubmitEnabled = Boolean(b.enabled);
+    return NextResponse.json({
+      finalSubmitEnabled: store.finalSubmitEnabled,
+    });
+  }
 
   if (route === "final/admin/reset-reveals" && !isGet) {
     store.teams.forEach((t) => {

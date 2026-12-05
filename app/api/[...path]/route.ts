@@ -863,14 +863,44 @@ async function handle(
       if (!["ADMIN", "ORGANIZER"].includes(u.role))
         throw new ApiError(403, "Administrator access is required.");
       if (p[2] === "teams" && isGet) {
-        const teams = await db.team.findMany({
-          include: teamFullInclude,
-          orderBy: { id: "asc" },
-          take: 500,
-        });
+        const [teams, s] = await Promise.all([
+          db.team.findMany({
+            include: teamFullInclude,
+            orderBy: { id: "asc" },
+            take: 500,
+          }),
+          settings(),
+        ]);
         return NextResponse.json({
           teams: teams.map((t) => serializeFinalTeam(t, true)),
+          finalSubmitEnabled: Boolean(
+            (s as Record<string, unknown>).finalSubmitEnabled,
+          ),
         });
+      }
+      if (p[2] === "toggle-submit" && !isGet) {
+        const enabled = Boolean(b.enabled);
+        const cur = await settings();
+        const nextData = {
+          ...(cur as Record<string, unknown>),
+          finalSubmitEnabled: enabled,
+        };
+        await db.$transaction(async (tx) => {
+          await tx.settings.upsert({
+            where: { id: "event" },
+            create: { id: "event", data: nextData as Prisma.InputJsonValue },
+            update: { data: nextData as Prisma.InputJsonValue },
+          });
+          await tx.auditLog.create({
+            data: {
+              actorId: u.id,
+              action: "final-portal:toggle-submit",
+              target: enabled ? "enabled" : "disabled",
+            },
+          });
+        });
+        revalidateTag("event");
+        return NextResponse.json({ finalSubmitEnabled: enabled });
       }
       if (p[2] === "team" && p[3] === "save" && !isGet)
         return NextResponse.json({

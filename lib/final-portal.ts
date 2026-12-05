@@ -339,6 +339,11 @@ export async function saveFinalSubmission(
   const demoVideoUrl = cleanLink(body.demoVideoUrl);
 
   const lockFinal = Boolean(body.lockFinal);
+  if (lockFinal && !settings.finalSubmitEnabled)
+    throw new ApiError(
+      403,
+      "Lock & Submit is currently disabled by organizers. You can continue saving drafts.",
+    );
   if (lockFinal && !gitRepoUrl)
     throw new ApiError(
       400,
