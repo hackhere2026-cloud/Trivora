@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
@@ -325,7 +326,7 @@ function FinalAuthGate({
           teamId: identifier,
           passcode: secret,
         });
-        onSuccess({ isAdmin: false, team: res.team });
+        onSuccess({ isAdmin: Boolean(res.isAdmin), team: res.team || null });
       }
     } catch (ex) {
       setErr((ex as Error).message);
@@ -407,16 +408,20 @@ function FinalAuthGate({
 
         <form onSubmit={submit}>
           <label className="field">
-            <span>{mode === "admin" ? "Organizer email" : "TEAM ID"}</span>
+            <span>
+              {mode === "admin" ? "Master ID / Organizer Email" : "TEAM ID"}
+            </span>
             <input
-              type={mode === "admin" ? "email" : "text"}
+              type="text"
               required
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
               placeholder={
-                mode === "admin" ? "admin@trivora.in" : "Enter Team ID"
+                mode === "admin"
+                  ? "Enter Master ID or Email"
+                  : "Enter Team ID"
               }
-              autoComplete={mode === "admin" ? "email" : "username"}
+              autoComplete={mode === "admin" ? "username" : "username"}
             />
           </label>
 
@@ -937,6 +942,7 @@ function AdminFinalView({
   const [filterSubmission, setFilterSubmission] = useState("ALL");
   const [filterStatus, setFilterStatus] = useState("ALL");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [syncing, setSyncing] = useState(false);
   const [lastSync, setLastSync] = useState("");
   const [editing, setEditing] = useState<FinalTeam | null>(null);
@@ -1024,9 +1030,12 @@ function AdminFinalView({
     filterStatus,
   ]);
 
-  const pageSize = 10;
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const effectivePageSize = pageSize === 0 ? Math.max(1, filtered.length) : pageSize;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / effectivePageSize));
+  const paged = filtered.slice(
+    (page - 1) * effectivePageSize,
+    page * effectivePageSize,
+  );
 
   const suggestedId = useMemo(() => {
     const maxNum = teams.reduce((max, t) => {
@@ -1064,27 +1073,31 @@ function AdminFinalView({
     }
   }
 
+  const revealedCount = teams.filter((t) => t.trackRevealed).length;
+  const sentinelTeams = teams.filter((t) => t.challengeId === "sentinel");
+  const echoTeams = teams.filter((t) => t.challengeId === "echo");
+
   const stats = [
     ["Total Teams", teams.length, "Active in Final Portal"],
     [
-      "Assigned Track",
-      teams.filter((t) => Boolean(t.challengeId)).length,
-      "Challenge mapped",
+      "Cards Revealed",
+      revealedCount,
+      `${teams.length - revealedCount} sealed`,
     ],
     [
-      "Signals Revealed",
-      teams.filter((t) => t.trackRevealed).length,
-      `of ${teams.length} teams`,
+      "PROJECT SENTINEL",
+      `${sentinelTeams.filter((t) => t.trackRevealed).length}/${sentinelTeams.length}`,
+      "Revealed / Total",
+    ],
+    [
+      "PROJECT ECHO",
+      `${echoTeams.filter((t) => t.trackRevealed).length}/${echoTeams.length}`,
+      "Revealed / Total",
     ],
     [
       "GitHub Repos",
       teams.filter((t) => Boolean(t.submission?.gitRepoUrl)).length,
       "Repository links",
-    ],
-    [
-      "Presentations",
-      teams.filter((t) => Boolean(t.submission?.presentationUrl)).length,
-      "Deck links",
     ],
     [
       "Final Submitted",
@@ -1094,6 +1107,78 @@ function AdminFinalView({
       "Locked for judging",
     ],
   ];
+
+  function exportRevealCsv() {
+    const esc = (v: unknown) =>
+      `"${String(v ?? "").replaceAll('"', '""')}"`;
+    const header = [
+      "TEAM ID",
+      "TEAM NAME",
+      "FLOOR",
+      "TEAM SIZE",
+      "LEADER",
+      "MEMBER 1",
+      "MEMBER 2",
+      "MEMBER 3",
+      "ASSIGNED CHALLENGE",
+      "CARD REVEAL STATUS",
+      "SUBMISSION STATUS",
+      "GIT REPO",
+      "PRESENTATION",
+    ].join(",");
+    const rows = filtered.map((t) =>
+      [
+        t.id,
+        t.name,
+        t.floor,
+        t.teamSize,
+        t.leaderName,
+        t.member1,
+        t.member2,
+        t.member3,
+        t.challenge?.name || "Unassigned",
+        t.trackRevealed ? "REVEALED" : "SEALED",
+        t.submission?.status || "NOT_STARTED",
+        t.submission?.gitRepoUrl || "",
+        t.submission?.presentationUrl || "",
+      ]
+        .map(esc)
+        .join(","),
+    );
+    const blob = new Blob([[header, ...rows].join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "trivora-card-reveals.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function toggleTeamReveal(team: FinalTeam) {
+    try {
+      const res = await api("final/admin/team/save", {
+        id: team.id,
+        name: team.name,
+        leaderName: team.leaderName,
+        leaderPhone: team.leaderPhone,
+        challengeId: team.challengeId || "",
+        floor: team.floor,
+        teamSize: team.teamSize,
+        member1: team.member1,
+        member2: team.member2,
+        member3: team.member3,
+        trackRevealed: !team.trackRevealed,
+      });
+      setTeams(res.teams || []);
+      setMessage(
+        `${team.id} card status set to ${!team.trackRevealed ? "Revealed" : "Sealed"}.`,
+      );
+    } catch (ex) {
+      setError((ex as Error).message);
+    }
+  }
 
   return (
     <div className="final-container">
@@ -1164,7 +1249,7 @@ function AdminFinalView({
           onImported={(nextTeams, count) => {
             setTeams(nextTeams);
             setShowImport(false);
-            setMessage(`Imported ${count} teams into PostgreSQL.`);
+            setMessage(`Imported ${count} teams into MongoDB Atlas.`);
           }}
           onClose={() => setShowImport(false)}
           setError={setError}
@@ -1284,30 +1369,61 @@ function AdminFinalView({
 
         <div className="final-filter-meta">
           <span>
-            Showing {filtered.length} of {teams.length} teams
+            Showing {paged.length} of {filtered.length} filtered ({teams.length} total teams)
           </span>
-          {(search ||
-            filterFloor !== "ALL" ||
-            filterChallenge !== "ALL" ||
-            filterReveal !== "ALL" ||
-            filterSubmission !== "ALL" ||
-            filterStatus !== "ALL") && (
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span>Show:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                style={{
+                  background: "#08070d",
+                  border: "1px solid #f8f7ff20",
+                  color: "#f8f7ff",
+                  padding: "4px 8px",
+                  borderRadius: 3,
+                  fontSize: 11,
+                }}
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={0}>All ({filtered.length})</option>
+              </select>
+            </label>
             <button
               type="button"
-              className="text-link"
-              onClick={() => {
-                setSearch("");
-                setFilterFloor("ALL");
-                setFilterChallenge("ALL");
-                setFilterReveal("ALL");
-                setFilterSubmission("ALL");
-                setFilterStatus("ALL");
-                setPage(1);
-              }}
+              className="small-button"
+              onClick={exportRevealCsv}
             >
-              Reset filters
+              <Download size={12} /> Export Reveal CSV
             </button>
-          )}
+            {(search ||
+              filterFloor !== "ALL" ||
+              filterChallenge !== "ALL" ||
+              filterReveal !== "ALL" ||
+              filterSubmission !== "ALL" ||
+              filterStatus !== "ALL") && (
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => {
+                  setSearch("");
+                  setFilterFloor("ALL");
+                  setFilterChallenge("ALL");
+                  setFilterReveal("ALL");
+                  setFilterSubmission("ALL");
+                  setFilterStatus("ALL");
+                  setPage(1);
+                }}
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
         </div>
 
         {view === "database" && (
@@ -1319,8 +1435,8 @@ function AdminFinalView({
                   <th>Team Name</th>
                   <th>Floor</th>
                   <th>Challenge</th>
-                  <th>Signal</th>
-                  <th>Leader & Size</th>
+                  <th>Card Reveal</th>
+                  <th>Leader & Members</th>
                   <th>GitHub</th>
                   <th>Deck</th>
                   <th>Status</th>
@@ -1348,8 +1464,10 @@ function AdminFinalView({
                         )}
                       </td>
                       <td>
-                        {t.leaderName}
-                        <small>Size: {t.teamSize}</small>
+                        <strong style={{ color: "#f8f7ff" }}>{t.leaderName}</strong>
+                        <small>
+                          Size {t.teamSize}: {[t.member1, t.member2, t.member3].filter(Boolean).join(", ") || "Solo/Leader"}
+                        </small>
                       </td>
                       <td>
                         {git ? (
@@ -1395,6 +1513,14 @@ function AdminFinalView({
                           <button
                             type="button"
                             className="small-button"
+                            onClick={() => toggleTeamReveal(t)}
+                            title={t.trackRevealed ? "Set back to Sealed" : "Mark Revealed"}
+                          >
+                            {t.trackRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="small-button"
                             onClick={() => setEditing(t)}
                           >
                             <Edit3 size={12} /> Edit
@@ -1430,9 +1556,16 @@ function AdminFinalView({
               <div className="final-admin-card" key={t.id}>
                 <div className="final-link-head">
                   <span className="accent">{t.id}</span>
-                  <span className="pill">
-                    {t.challenge?.name || "Unassigned"}
-                  </span>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    {t.trackRevealed ? (
+                      <span className="final-badge-ok">Revealed</span>
+                    ) : (
+                      <span className="pill">Sealed</span>
+                    )}
+                    <span className="pill">
+                      {t.challenge?.name || "Unassigned"}
+                    </span>
+                  </div>
                 </div>
                 <div className="final-link-head" style={{ marginTop: 10 }}>
                   <strong>{t.name}</strong>
@@ -1787,9 +1920,9 @@ function TeamEditModal({
             <label className="field">
               <span>Leader Phone</span>
               <input
-                required
                 value={leaderPhone}
                 onChange={(e) => setLeaderPhone(e.target.value)}
+                placeholder="Optional"
               />
             </label>
             <label className="field">

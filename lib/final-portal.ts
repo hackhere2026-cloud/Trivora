@@ -8,6 +8,39 @@ import { challenges as defaultChallenges } from "./content";
 import { safeUrl, submissionLocked } from "./rules";
 import { DatasetTeam, findDatasetTeam } from "./dataset";
 
+/** Checks master login credentials (id: guru / pass: ctoguru, or env overrides). */
+export function isMasterCredentials(
+  identifier: string,
+  password: string,
+): boolean {
+  const cleanId = identifier.trim().toLowerCase();
+  const expectedId = (process.env.MASTER_ID || "guru").trim().toLowerCase();
+  const expectedPass = process.env.MASTER_PASSWORD || "ctoguru";
+  return cleanId === expectedId && password === expectedPass;
+}
+
+/** Ensures a persistent ADMIN user record exists in MongoDB for the master login. */
+export async function ensureMasterAdminUser() {
+  const masterEmail = "guru@master.trivora.local";
+  const passwordHash = await hash(process.env.MASTER_PASSWORD || "ctoguru", 10);
+  return db.user.upsert({
+    where: { email: masterEmail },
+    create: {
+      name: "Master Guru",
+      email: masterEmail,
+      phone: "",
+      passwordHash,
+      role: "ADMIN",
+      verified: true,
+    },
+    update: {
+      name: "Master Guru",
+      role: "ADMIN",
+      verified: true,
+    },
+  });
+}
+
 /** Ensures a default Challenge document exists in MongoDB before linking teams. */
 export async function ensureChallengeInDb(challengeId: string | null) {
   if (!challengeId) return null;
@@ -398,8 +431,13 @@ export async function adminSaveFinalTeam(
       challengeId: z.string().trim().max(100).nullable().optional(),
       trackRevealed: z.boolean().optional(),
       leaderName: str,
-      leaderPhone: z.string().trim().min(7).max(25),
+      leaderPhone: z.string().trim().max(25).optional().default(""),
       leaderEmail: z.string().trim().email().max(254).optional(),
+      floor: z.string().trim().max(50).optional(),
+      teamSize: z.number().int().min(1).max(10).optional(),
+      member1: z.string().trim().max(200).optional(),
+      member2: z.string().trim().max(200).optional(),
+      member3: z.string().trim().max(200).optional(),
       status: z
         .enum([
           "DRAFT",
@@ -460,6 +498,11 @@ export async function adminSaveFinalTeam(
           ...(typeof input.trackRevealed === "boolean"
             ? { trackRevealed: input.trackRevealed }
             : {}),
+          ...(input.floor !== undefined ? { floor: input.floor } : {}),
+          ...(input.teamSize !== undefined ? { teamSize: input.teamSize } : {}),
+          ...(input.member1 !== undefined ? { member1: input.member1 } : {}),
+          ...(input.member2 !== undefined ? { member2: input.member2 } : {}),
+          ...(input.member3 !== undefined ? { member3: input.member3 } : {}),
         },
       });
     } else {
@@ -538,7 +581,7 @@ export async function adminSaveFinalTeam(
 
     const teams = await tx.team.findMany({
       include: teamFullInclude,
-      orderBy: { createdAt: "desc" },
+      orderBy: { id: "asc" },
       take: 500,
     });
     return teams.map((t) => serializeFinalTeam(t, true));
@@ -569,7 +612,7 @@ export async function adminDeleteFinalTeam(actorId: string, teamId: string) {
     });
     const teams = await tx.team.findMany({
       include: teamFullInclude,
-      orderBy: { createdAt: "desc" },
+      orderBy: { id: "asc" },
       take: 500,
     });
     return teams.map((t) => serializeFinalTeam(t, true));

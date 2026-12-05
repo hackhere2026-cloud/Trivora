@@ -5,6 +5,7 @@ import { ApiError, isHttpsRequest } from "./auth";
 import { challenges, eventDefaults } from "./content";
 import { hasDatabase } from "./db";
 import { findDatasetTeam, loadDatasetTeams } from "./dataset";
+import { isMasterCredentials } from "./final-portal";
 import { safeUrl } from "./rules";
 
 type PreviewMember = {
@@ -261,6 +262,27 @@ export async function handleFinalDatasetRequest(
   if (route === "final/auth/team" && !isGet) {
     const teamId = String(b.teamId || "");
     const password = String(b.passcode || "").trim();
+    if (isMasterCredentials(teamId, password)) {
+      await setSession(
+        {
+          role: "ADMIN",
+          email: "guru@master.trivora.local",
+          name: "Master Guru",
+        },
+        isHttpsRequest(req),
+      );
+      return NextResponse.json({
+        isAdmin: true,
+        user: {
+          id: "master-guru",
+          name: "Master Guru",
+          email: "guru@master.trivora.local",
+          role: "ADMIN",
+        },
+        team: null,
+        datasetMode: true,
+      });
+    }
     const team = findDatasetStoreTeam(teamId);
     if (!team || !password || password !== team.passcode)
       throw new ApiError(401, "Invalid Team ID or Password.");
@@ -281,10 +303,10 @@ export async function handleFinalDatasetRequest(
   }
 
   if (route === "final/auth/admin" && !isGet) {
-    const email = String(b.email || "")
-      .trim()
-      .toLowerCase();
+    const rawId = String(b.email || "").trim();
+    const email = rawId.toLowerCase();
     const password = String(b.password || "");
+    const isMaster = isMasterCredentials(rawId, password);
     const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     const envPass = process.env.ADMIN_PASSWORD;
     const validEnv = Boolean(
@@ -295,23 +317,25 @@ export async function handleFinalDatasetRequest(
       email === "admin@trivora.local" &&
       password === "Trivora2026!";
 
-    if (!validEnv && !validDev)
+    if (!isMaster && !validEnv && !validDev)
       throw new ApiError(401, "Invalid administrator credentials.");
 
+    const sessionEmail = isMaster ? "guru@master.trivora.local" : email;
+    const sessionName = isMaster ? "Master Guru" : "TRIVORA Organizer";
     await setSession(
       {
         role: "ADMIN",
-        email,
-        name: "TRIVORA Organizer",
+        email: sessionEmail,
+        name: sessionName,
       },
       isHttpsRequest(req),
     );
     return NextResponse.json({
       isAdmin: true,
       user: {
-        id: "dataset-admin",
-        name: "TRIVORA Organizer",
-        email,
+        id: isMaster ? "master-guru" : "dataset-admin",
+        name: sessionName,
+        email: sessionEmail,
         role: "ADMIN",
       },
       datasetMode: true,
@@ -394,7 +418,9 @@ export async function handleFinalDatasetRequest(
     throw new ApiError(403, "Administrator access is required.");
 
   if (route === "final/admin/teams" && isGet)
-    return NextResponse.json({ teams: store.teams });
+    return NextResponse.json({
+      teams: [...store.teams].sort((a, b) => a.id.localeCompare(b.id)),
+    });
 
   if (route === "final/admin/reset-reveals" && !isGet) {
     store.teams.forEach((t) => {

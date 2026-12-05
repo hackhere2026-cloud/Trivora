@@ -26,7 +26,9 @@ import {
   verifyTeamPasscode,
   ensureChallengeInDb,
   ensureDatasetTeamInDb,
+  ensureMasterAdminUser,
   getMemberTeamForUser,
+  isMasterCredentials,
   saveFinalSubmission,
   adminSaveFinalTeam,
   adminDeleteFinalTeam,
@@ -372,6 +374,15 @@ async function handle(
         })
         .parse(b);
       await rateLimit("final-team:" + digest(input.teamId.toLowerCase()), 25);
+      if (isMasterCredentials(input.teamId, input.passcode)) {
+        const masterUser = await ensureMasterAdminUser();
+        await createSession(masterUser.id, isHttpsRequest(req));
+        return NextResponse.json({
+          user: publicUser(masterUser),
+          isAdmin: true,
+          team: null,
+        });
+      }
       const datasetTeam = verifyDatasetCredentials(input.teamId, input.passcode);
       let team = await findTeamByQuery(input.teamId);
       if (!team && datasetTeam) team = await ensureDatasetTeamInDb(datasetTeam);
@@ -389,9 +400,18 @@ async function handle(
       });
     }
     if (route === "final/auth/admin" && !isGet) {
-      const e = email.parse(b.email);
+      const rawId = str.parse(b.email);
       const passwordInput = z.string().max(72).parse(b.password);
-      await rateLimit("final-admin:" + digest(e), 15);
+      await rateLimit("final-admin:" + digest(rawId.toLowerCase()), 20);
+      if (isMasterCredentials(rawId, passwordInput)) {
+        const masterUser = await ensureMasterAdminUser();
+        await createSession(masterUser.id, isHttpsRequest(req));
+        return NextResponse.json({
+          user: publicUser(masterUser),
+          isAdmin: true,
+        });
+      }
+      const e = email.parse(rawId);
       let user = await db.user.findUnique({ where: { email: e } });
       const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
       const envAdminPass = process.env.ADMIN_PASSWORD;
@@ -845,7 +865,7 @@ async function handle(
       if (p[2] === "teams" && isGet) {
         const teams = await db.team.findMany({
           include: teamFullInclude,
-          orderBy: { createdAt: "desc" },
+          orderBy: { id: "asc" },
           take: 500,
         });
         return NextResponse.json({
