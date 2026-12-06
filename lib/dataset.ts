@@ -125,11 +125,14 @@ export function loadDatasetTeams(): DatasetTeam[] {
   return teams;
 }
 
-/** Finds a dataset team by exact TEAM ID (case-insensitive). */
+/** Finds a dataset team by exact or normalized TEAM ID (case-insensitive, ignores spaces/hyphens). */
 export function findDatasetTeam(teamIdQuery: string): DatasetTeam | undefined {
   const clean = teamIdQuery.trim().toUpperCase();
   if (!clean) return undefined;
-  return loadDatasetTeams().find((t) => t.id === clean);
+  const compact = clean.replace(/[\s\-_]/g, "");
+  return loadDatasetTeams().find(
+    (t) => t.id === clean || t.id.replace(/[\s\-_]/g, "") === compact,
+  );
 }
 
 /** Verifies TEAM ID + PASSWORD strictly against the uploaded dataset files. */

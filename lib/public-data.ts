@@ -1,5 +1,5 @@
 import { unstable_cache } from "next/cache";
-import { db, hasDatabase } from "./db";
+import { db, hasDatabase, withDbRetry } from "./db";
 import {
   challenges,
   eventDefaults,
@@ -47,22 +47,11 @@ function buildDefaultContent() {
   ];
 }
 
-export const getPublicData = unstable_cache(
+const getCachedPublicData = unstable_cache(
   async () => {
     const defaultContent = buildDefaultContent();
-    if (!hasDatabase()) {
-      return {
-        settings: eventDefaults,
-        challenges,
-        content: defaultContent,
-        people: [],
-        projects: [],
-        connected: false,
-      };
-    }
-
-    try {
-      const [settings, tracks, content, people, projects] = await Promise.all([
+    const [settings, tracks, content, people, projects] = await withDbRetry(() =>
+      Promise.all([
         db.settings.findUnique({ where: { id: "event" } }),
         db.challenge.findMany({
           where: { enabled: true },
@@ -86,38 +75,55 @@ export const getPublicData = unstable_cache(
           take: 3,
           orderBy: { createdAt: "desc" },
         }),
-      ]);
+      ]),
+    );
 
-      const resolvedTracks = tracks.length ? tracks : challenges;
-      const presentKinds = new Set(content.map((c) => c.kind));
-      const mergedContent = [
-        ...content,
-        ...defaultContent.filter((d) => !presentKinds.has(d.kind)),
-      ];
+    const resolvedTracks = tracks.length ? tracks : challenges;
+    const presentKinds = new Set(content.map((c) => c.kind));
+    const mergedContent = [
+      ...content,
+      ...defaultContent.filter((d) => !presentKinds.has(d.kind)),
+    ];
 
-      return {
-        settings: { ...eventDefaults, ...((settings?.data as object) || {}) },
-        challenges: [...resolvedTracks].sort(
-          (a, b) =>
-            Number((a.details as Record<string, unknown>).number || 99) -
-            Number((b.details as Record<string, unknown>).number || 99),
-        ),
-        content: mergedContent,
-        people,
-        projects,
-        connected: true,
-      };
-    } catch {
-      return {
-        settings: eventDefaults,
-        challenges,
-        content: defaultContent,
-        people: [],
-        projects: [],
-        connected: false,
-      };
-    }
+    return {
+      settings: { ...eventDefaults, ...((settings?.data as object) || {}) },
+      challenges: [...resolvedTracks].sort(
+        (a, b) =>
+          Number((a.details as Record<string, unknown>).number || 99) -
+          Number((b.details as Record<string, unknown>).number || 99),
+      ),
+      content: mergedContent,
+      people,
+      projects,
+      connected: true,
+    };
   },
   ["public-event"],
   { revalidate: 60, tags: ["event"] },
 );
+
+export async function getPublicData() {
+  const defaultContent = buildDefaultContent();
+  if (!hasDatabase()) {
+    return {
+      settings: eventDefaults,
+      challenges,
+      content: defaultContent,
+      people: [],
+      projects: [],
+      connected: false,
+    };
+  }
+  try {
+    return await getCachedPublicData();
+  } catch {
+    return {
+      settings: eventDefaults,
+      challenges,
+      content: defaultContent,
+      people: [],
+      projects: [],
+      connected: false,
+    };
+  }
+}

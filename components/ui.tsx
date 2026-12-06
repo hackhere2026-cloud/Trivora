@@ -304,15 +304,31 @@ export function Notice({
     </div>
   ) : null;
 }
-export async function api(path: string, data?: unknown) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function api(path: string, data?: unknown): Promise<any> {
   const res = await fetch("/api/" + path, {
     method: data === undefined ? "GET" : "POST",
     cache: "no-store",
     headers: data === undefined ? {} : { "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
-  const result = await res.json();
+  const text = await res.text();
+  let result: Record<string, unknown> = {};
+  if (text) {
+    try {
+      result = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!res.ok) {
+        throw Error(`Server error (${res.status}). Please try again.`);
+      }
+      throw Error("Unexpected server response. Please try again.");
+    }
+  }
   if (!res.ok)
-    throw Error(result.error || "Something went wrong. Please try again.");
+    throw Error(
+      typeof result.error === "string"
+        ? result.error
+        : `Request failed (${res.status}). Please try again.`,
+    );
   return result;
 }

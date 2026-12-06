@@ -126,7 +126,7 @@ export const eventDefaults = {
   registrationOpen: "2026-10-08T00:00:00+05:30",
   registrationClose: "2026-12-01T23:59:59+05:30",
   submissionOpen: "2026-12-05T09:00:00+05:30",
-  submissionDeadline: "2026-12-06T09:00:00+05:30",
+  submissionDeadline: "2026-12-06T23:59:59+05:30",
   judgingStart: "",
   resultsDate: "",
   completedDate: "",

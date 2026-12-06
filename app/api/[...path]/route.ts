@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { hash, compare } from "bcryptjs";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
-import { db, hasDatabase } from "@/lib/db";
+import { db, hasDatabase, withDbRetry } from "@/lib/db";
 import {
   ApiError,
   currentUser,
@@ -22,7 +22,7 @@ import { submissionLocked, scoreTotal } from "@/lib/rules";
 import {
   teamFullInclude,
   serializeFinalTeam,
-  findTeamByQuery,
+  findTeamsByQuery,
   verifyTeamPasscode,
   ensureChallengeInDb,
   ensureDatasetTeamInDb,
@@ -68,8 +68,9 @@ const teamInclude = {
 async function settings() {
   return {
     ...eventDefaults,
-    ...(((await db.settings.findUnique({ where: { id: "event" } }))
-      ?.data as object) || {}),
+    ...(((
+      await withDbRetry(() => db.settings.findUnique({ where: { id: "event" } }))
+    )?.data as object) || {}),
   };
 }
 function normalizeOrigin(value?: string | null): string {
@@ -82,8 +83,11 @@ function normalizeOrigin(value?: string | null): string {
 }
 
 function isAllowedOrigin(req: NextRequest, originHeader: string | null): boolean {
-  if (!originHeader) return false;
-  const normalized = normalizeOrigin(originHeader);
+  const effectiveOrigin = originHeader || req.headers.get("referer");
+  if (!effectiveOrigin) {
+    return req.headers.get("sec-fetch-site") === "same-origin";
+  }
+  const normalized = normalizeOrigin(effectiveOrigin);
   if (!normalized) return false;
 
   const allowed = new Set(
@@ -356,6 +360,7 @@ async function handle(
           isAdmin: false,
           team: null,
           settings: s,
+          connected: true,
         });
       const isAdmin = ["ADMIN", "ORGANIZER"].includes(u.role);
       const team = isAdmin ? null : await getMemberTeamForUser(u.id);
@@ -364,6 +369,7 @@ async function handle(
         isAdmin,
         team: team ? serializeFinalTeam(team, false) : null,
         settings: s,
+        connected: true,
       });
     }
     if (route === "final/auth/team" && !isGet) {
@@ -373,7 +379,7 @@ async function handle(
           passcode: z.string().trim().min(4).max(100),
         })
         .parse(b);
-      await rateLimit("final-team:" + digest(input.teamId.toLowerCase()), 25);
+      await rateLimit("final-team:" + digest(input.teamId.toLowerCase()), 40);
       if (isMasterCredentials(input.teamId, input.passcode)) {
         const masterUser = await ensureMasterAdminUser();
         await createSession(masterUser.id, isHttpsRequest(req));
@@ -384,10 +390,23 @@ async function handle(
         });
       }
       const datasetTeam = verifyDatasetCredentials(input.teamId, input.passcode);
-      let team = await findTeamByQuery(input.teamId);
-      if (!team && datasetTeam) team = await ensureDatasetTeamInDb(datasetTeam);
-      else if (team && datasetTeam)
-        team = await ensureDatasetTeamInDb(datasetTeam);
+      const candidates = await findTeamsByQuery(input.teamId);
+      let team: (typeof candidates)[number] | null =
+        candidates.find((t) => verifyTeamPasscode(t, input.passcode)) ||
+        candidates[0] ||
+        null;
+      if (datasetTeam) {
+        const needsSync =
+          !team ||
+          team.id !== datasetTeam.id ||
+          !team.trackRevealed ||
+          !team.passcode ||
+          team.floor !== datasetTeam.floor ||
+          Boolean(datasetTeam.challengeId && !team.challengeId);
+        if (needsSync) {
+          team = await ensureDatasetTeamInDb(datasetTeam);
+        }
+      }
       if (
         !team ||
         (!datasetTeam && !verifyTeamPasscode(team, input.passcode))
@@ -973,7 +992,11 @@ async function handle(
         },
         { status: 409 },
       );
-    console.error("API error", error instanceof Error ? error.name : "Unknown");
+    console.error(
+      "API error",
+      error instanceof Error ? error.name : "Unknown",
+      (error as { code?: string })?.code || "",
+    );
     return NextResponse.json(
       { error: "The service is temporarily unavailable. Please try again." },
       { status: 503 },

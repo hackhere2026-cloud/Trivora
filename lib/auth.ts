@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { randomBytes, createHash } from "node:crypto";
-import { db, hasDatabase } from "./db";
+import { db, hasDatabase, withDbRetry } from "./db";
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
 export function isHttpsRequest(req: NextRequest): boolean {
@@ -16,21 +16,25 @@ export async function currentUser() {
   if (!hasDatabase()) return null;
   const token = (await cookies()).get("trivora_session")?.value;
   if (!token) return null;
-  const session = await db.session.findUnique({
-    where: { id: digest(token) },
-    include: { user: true },
-  });
+  const session = await withDbRetry(() =>
+    db.session.findUnique({
+      where: { id: digest(token) },
+      include: { user: true },
+    }),
+  );
   return session && session.expiresAt > new Date() ? session.user : null;
 }
 export async function createSession(userId: string, secureCookie?: boolean) {
   const token = randomBytes(32).toString("hex");
-  await db.session.create({
-    data: {
-      id: digest(token),
-      userId,
-      expiresAt: new Date(Date.now() + 7 * 86400000),
-    },
-  });
+  await withDbRetry(() =>
+    db.session.create({
+      data: {
+        id: digest(token),
+        userId,
+        expiresAt: new Date(Date.now() + 7 * 86400000),
+      },
+    }),
+  );
   const secure =
     typeof secureCookie === "boolean"
       ? secureCookie
@@ -47,20 +51,33 @@ export async function createSession(userId: string, secureCookie?: boolean) {
 export async function rateLimit(key: string, limit = 10) {
   const now = new Date();
   const nextReset = new Date(now.getTime() + 15 * 60000);
-  const existing = await db.rateLimit.findUnique({ where: { key } });
   let count = 1;
-  if (!existing || existing.resetAt < now) {
-    await db.rateLimit.upsert({
-      where: { key },
-      create: { key, count: 1, resetAt: nextReset },
-      update: { count: 1, resetAt: nextReset },
-    });
-  } else {
-    const updated = await db.rateLimit.update({
-      where: { key },
-      data: { count: { increment: 1 } },
-    });
-    count = updated.count;
+  try {
+    const existing = await db.rateLimit.findUnique({ where: { key } });
+    if (!existing || existing.resetAt < now) {
+      try {
+        await db.rateLimit.upsert({
+          where: { key },
+          create: { key, count: 1, resetAt: nextReset },
+          update: { count: 1, resetAt: nextReset },
+        });
+      } catch {
+        const updated = await db.rateLimit.update({
+          where: { key },
+          data: { count: { increment: 1 } },
+        });
+        count = updated.count;
+      }
+    } else {
+      const updated = await db.rateLimit.update({
+        where: { key },
+        data: { count: { increment: 1 } },
+      });
+      count = updated.count;
+    }
+  } catch (err) {
+    console.warn("RateLimit check bypassed on DB error:", (err as Error)?.message);
+    return;
   }
   if (count > limit)
     throw new ApiError(

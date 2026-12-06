@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hash } from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { db } from "./db";
+import { db, withDbRetry } from "./db";
 import { ApiError } from "./auth";
 import { challenges as defaultChallenges } from "./content";
 import { safeUrl, submissionLocked } from "./rules";
@@ -22,39 +22,51 @@ export function isMasterCredentials(
 /** Ensures a persistent ADMIN user record exists in MongoDB for the master login. */
 export async function ensureMasterAdminUser() {
   const masterEmail = "guru@master.trivora.local";
+  const existing = await withDbRetry(() =>
+    db.user.findUnique({ where: { email: masterEmail } }),
+  );
+  if (existing && existing.role === "ADMIN" && existing.verified) {
+    return existing;
+  }
   const passwordHash = await hash(process.env.MASTER_PASSWORD || "ctoguru", 10);
-  return db.user.upsert({
-    where: { email: masterEmail },
-    create: {
-      name: "Master Guru",
-      email: masterEmail,
-      phone: "",
-      passwordHash,
-      role: "ADMIN",
-      verified: true,
-    },
-    update: {
-      name: "Master Guru",
-      role: "ADMIN",
-      verified: true,
-    },
-  });
+  return withDbRetry(() =>
+    db.user.upsert({
+      where: { email: masterEmail },
+      create: {
+        name: "Master Guru",
+        email: masterEmail,
+        phone: "",
+        passwordHash,
+        role: "ADMIN",
+        verified: true,
+      },
+      update: {
+        name: "Master Guru",
+        role: "ADMIN",
+        verified: true,
+      },
+    }),
+  );
 }
 
 /** Ensures a default Challenge document exists in MongoDB before linking teams. */
 export async function ensureChallengeInDb(challengeId: string | null) {
   if (!challengeId) return null;
-  const existing = await db.challenge.findUnique({
-    where: { id: challengeId },
-  });
+  const existing = await withDbRetry(() =>
+    db.challenge.findUnique({
+      where: { id: challengeId },
+    }),
+  );
   if (existing) return existing;
   const def = defaultChallenges.find((c) => c.id === challengeId);
   if (!def) return null;
-  return db.challenge.upsert({
-    where: { id: def.id },
-    create: { ...def, details: def.details as Prisma.InputJsonValue },
-    update: {},
-  });
+  return withDbRetry(() =>
+    db.challenge.upsert({
+      where: { id: def.id },
+      create: { ...def, details: def.details as Prisma.InputJsonValue },
+      update: {},
+    }),
+  );
 }
 
 const str = z.string().trim().min(1).max(200);
@@ -177,34 +189,57 @@ export function serializeFinalTeam(
   };
 }
 
-/** Resolves a team by normalized ID, exact team name, or team leader phone number. */
-export async function findTeamByQuery(query: string) {
+/** Resolves matching candidate teams by normalized ID, team name, or leader phone number. */
+export async function findTeamsByQuery(
+  query: string,
+): Promise<TeamWithRelations[]> {
   const trimmed = query.trim();
-  if (!trimmed) return null;
+  if (!trimmed) return [];
   const candidates = normalizeTeamIdCandidates(trimmed);
   const queryDigits = normalizeDigits(trimmed);
 
-  const direct = await db.team.findFirst({
-    where: {
-      OR: [
-        { id: { in: candidates } },
-        { name: { equals: trimmed, mode: "insensitive" } },
-      ],
-    },
-    include: teamFullInclude,
-  });
-  if (direct) return direct;
+  const direct = await withDbRetry(() =>
+    db.team.findMany({
+      where: {
+        OR: [
+          { id: { in: candidates } },
+          { name: { equals: trimmed, mode: "insensitive" } },
+        ],
+      },
+      include: teamFullInclude,
+      take: 10,
+    }),
+  );
+  if (direct.length > 0) return direct;
 
   if (queryDigits.length >= 7) {
-    const all = await db.team.findMany({
-      include: teamFullInclude,
-      take: 500,
-    });
-    return (
-      all.find((t) => normalizeDigits(t.leader.phone) === queryDigits) || null
+    const phoneUsers = await withDbRetry(() =>
+      db.user.findMany({
+        where: { phone: { not: "" } },
+        select: { id: true, phone: true },
+        take: 500,
+      }),
     );
+    const matchingLeaderIds = phoneUsers
+      .filter((u) => normalizeDigits(u.phone) === queryDigits)
+      .map((u) => u.id);
+    if (matchingLeaderIds.length > 0) {
+      return withDbRetry(() =>
+        db.team.findMany({
+          where: { leaderId: { in: matchingLeaderIds } },
+          include: teamFullInclude,
+          take: 10,
+        }),
+      );
+    }
   }
-  return null;
+  return [];
+}
+
+/** Resolves a team by normalized ID, exact team name, or team leader phone number. */
+export async function findTeamByQuery(query: string) {
+  const matches = await findTeamsByQuery(query);
+  return matches[0] || null;
 }
 
 /** Provisions or returns a dataset team in MongoDB on demand. */
@@ -213,33 +248,37 @@ export async function ensureDatasetTeamInDb(
 ): Promise<TeamWithRelations | null> {
   if (ds.challengeId) await ensureChallengeInDb(ds.challengeId);
 
-  const existing = await db.team.findUnique({
-    where: { id: ds.id },
-    include: teamFullInclude,
-  });
+  const existing = await withDbRetry(() =>
+    db.team.findUnique({
+      where: { id: ds.id },
+      include: teamFullInclude,
+    }),
+  );
   if (existing) {
-    if (
+    const needsUpdate =
       !existing.trackRevealed ||
       (ds.challengeId && !existing.challengeId) ||
       !existing.passcode ||
-      existing.floor !== ds.floor
-    ) {
-      return db.team.update({
-        where: { id: ds.id },
-        data: {
-          trackRevealed: true,
-          passcode: existing.passcode || ds.password,
-          teamSize: ds.teamSize,
-          floor: ds.floor,
-          member1: ds.member1,
-          member2: ds.member2,
-          member3: ds.member3,
-          ...(ds.challengeId && !existing.challengeId
-            ? { challengeId: ds.challengeId }
-            : {}),
-        },
-        include: teamFullInclude,
-      });
+      existing.floor !== ds.floor;
+    if (needsUpdate) {
+      return withDbRetry(() =>
+        db.team.update({
+          where: { id: ds.id },
+          data: {
+            trackRevealed: true,
+            passcode: existing.passcode || ds.password,
+            teamSize: ds.teamSize,
+            floor: ds.floor,
+            member1: ds.member1,
+            member2: ds.member2,
+            member3: ds.member3,
+            ...(ds.challengeId && !existing.challengeId
+              ? { challengeId: ds.challengeId }
+              : {}),
+          },
+          include: teamFullInclude,
+        }),
+      );
     }
     return existing;
   }
@@ -248,50 +287,57 @@ export async function ensureDatasetTeamInDb(
   const leaderEmail = `${slug}@team.trivora.local`;
   const passwordHash = await hash(randomBytes(24).toString("hex"), 8);
 
-  return db.$transaction(async (tx) => {
-    const leader = await tx.user.upsert({
-      where: { email: leaderEmail },
-      create: {
-        name: ds.leaderName || ds.name,
-        email: leaderEmail,
-        phone: "",
-        passwordHash,
-        registered: true,
-      },
-      update: { name: ds.leaderName || ds.name },
-    });
+  return withDbRetry(() =>
+    db.$transaction(
+      async (tx) => {
+        const leader = await tx.user.upsert({
+          where: { email: leaderEmail },
+          create: {
+            name: ds.leaderName || ds.name,
+            email: leaderEmail,
+            phone: "",
+            passwordHash,
+            registered: true,
+          },
+          update: { name: ds.leaderName || ds.name },
+        });
 
-    await tx.team.upsert({
-      where: { id: ds.id },
-      create: {
-        id: ds.id,
-        name: ds.name,
-        leaderId: leader.id,
-        passcode: ds.password,
-        teamSize: ds.teamSize,
-        floor: ds.floor,
-        member1: ds.member1,
-        member2: ds.member2,
-        member3: ds.member3,
-        challengeId: ds.challengeId,
-        trackRevealed: true,
-      },
-      update: {
-        trackRevealed: true,
-        ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
-      },
-    });
+        await tx.team.upsert({
+          where: { id: ds.id },
+          create: {
+            id: ds.id,
+            name: ds.name,
+            leaderId: leader.id,
+            passcode: ds.password,
+            teamSize: ds.teamSize,
+            floor: ds.floor,
+            member1: ds.member1,
+            member2: ds.member2,
+            member3: ds.member3,
+            challengeId: ds.challengeId,
+            trackRevealed: true,
+          },
+          update: {
+            trackRevealed: true,
+            ...(ds.challengeId ? { challengeId: ds.challengeId } : {}),
+          },
+        });
 
-    const rel = await tx.member.findUnique({ where: { userId: leader.id } });
-    if (!rel) {
-      await tx.member.create({ data: { userId: leader.id, teamId: ds.id } });
-    }
+        const rel = await tx.member.findUnique({ where: { userId: leader.id } });
+        if (!rel) {
+          await tx.member.create({
+            data: { userId: leader.id, teamId: ds.id },
+          });
+        }
 
-    return tx.team.findUnique({
-      where: { id: ds.id },
-      include: teamFullInclude,
-    });
-  });
+        return tx.team.findUnique({
+          where: { id: ds.id },
+          include: teamFullInclude,
+        });
+      },
+      { maxWait: 10000, timeout: 15000 },
+    ),
+  );
 }
 
 /** Validates a team passcode against the team's passcode or leader phone number. */
@@ -309,18 +355,22 @@ export function verifyTeamPasscode(team: TeamWithRelations, passcode: string) {
 
 /** Returns the team associated with a signed-in user (member or leader). */
 export async function getMemberTeamForUser(userId: string) {
-  const membership = await db.member.findUnique({
-    where: { userId },
-    include: { team: { include: teamFullInclude } },
-  });
+  const membership = await withDbRetry(() =>
+    db.member.findUnique({
+      where: { userId },
+      include: { team: { include: teamFullInclude } },
+    }),
+  );
   if (membership?.team) return membership.team;
-  return db.team.findFirst({
-    where: { leaderId: userId },
-    include: teamFullInclude,
-  });
+  return withDbRetry(() =>
+    db.team.findFirst({
+      where: { leaderId: userId },
+      include: teamFullInclude,
+    }),
+  );
 }
 
-/** Saves or locks a final sprint submission inside a row-locked transaction. */
+/** Saves or locks a final sprint submission with transient DB retry & optimistic locking. */
 export async function saveFinalSubmission(
   userId: string,
   body: Record<string, unknown>,
@@ -328,7 +378,7 @@ export async function saveFinalSubmission(
 ) {
   const team = await getMemberTeamForUser(userId);
   if (!team) throw new ApiError(400, "Join or authenticate with a team first.");
-  if (submissionLocked(settings))
+  if (submissionLocked(settings) && !settings.finalSubmitEnabled)
     throw new ApiError(409, "The submission deadline has passed.");
 
   const cleanLink = (v: unknown) =>
@@ -359,65 +409,111 @@ export async function saveFinalSubmission(
   const summary = z
     .string()
     .trim()
-    .max(5000)
+    .max(10000)
     .parse(body.summary || "")
     .trim();
 
-  return db.$transaction(async (tx) => {
-    const old = await tx.submission.findUnique({ where: { teamId: team.id } });
-    if (old && old.status !== "DRAFT")
+  const nextStatus = lockFinal ? "SUBMITTED" : "DRAFT";
+
+  const savedId = await withDbRetry(async () => {
+    let old = await db.submission.findUnique({ where: { teamId: team.id } });
+    if (old && old.status !== "DRAFT") {
       throw new ApiError(
         409,
         old.status === "SUBMITTED"
           ? "Final submission is already locked. Contact an organizer if changes are required."
           : "This submission is locked for jury evaluation.",
       );
+    }
 
-    const prevData = (old?.data as Record<string, string>) || {};
-    const mergedData: Record<string, string> = {
-      ...prevData,
-      ...(projectName ? { project_name: projectName } : {}),
-      ...(summary ? { solution: summary } : {}),
-      github_repository: gitRepoUrl,
-      presentation_pdf: presentationUrl,
-      demo_video: demoVideoUrl,
+    const buildPayload = (prev?: {
+      name: string;
+      description: string;
+      data: unknown;
+    } | null) => {
+      const prevData = (prev?.data as Record<string, string>) || {};
+      const mergedData: Record<string, string> = {
+        ...prevData,
+        ...(projectName ? { project_name: projectName } : {}),
+        ...(summary ? { solution: summary } : {}),
+        github_repository: gitRepoUrl,
+        presentation_pdf: presentationUrl,
+        demo_video: demoVideoUrl,
+      };
+      return {
+        name: projectName || prev?.name || `${team.name} — Final Sprint`,
+        description: summary || prev?.description || "",
+        data: mergedData,
+        status: nextStatus,
+      };
     };
 
-    const nextName =
-      projectName || old?.name || `${team.name} — Final Sprint`;
-    const nextDesc = summary || old?.description || "";
-    const nextStatus = lockFinal ? "SUBMITTED" : "DRAFT";
+    if (old) {
+      const payload = buildPayload(old);
+      const updated = await db.submission.updateMany({
+        where: { id: old.id, status: "DRAFT" },
+        data: payload,
+      });
+      if (updated.count === 0) {
+        throw new ApiError(
+          409,
+          "Final submission is already locked. Contact an organizer if changes are required.",
+        );
+      }
+      return { id: old.id, data: payload.data };
+    }
 
-    const saved = old
-      ? await tx.submission.update({
-          where: { id: old.id },
-          data: {
-            name: nextName,
-            description: nextDesc,
-            data: mergedData,
-            status: nextStatus,
-          },
-        })
-      : await tx.submission.create({
-          data: {
-            teamId: team.id,
-            name: nextName,
-            description: nextDesc,
-            data: mergedData,
-            status: nextStatus,
-          },
+    const payload = buildPayload(null);
+    try {
+      const created = await db.submission.create({
+        data: { teamId: team.id, ...payload },
+      });
+      return { id: created.id, data: payload.data };
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        old = await db.submission.findUnique({ where: { teamId: team.id } });
+        if (!old) throw err;
+        if (old.status !== "DRAFT") {
+          throw new ApiError(
+            409,
+            "Final submission is already locked. Contact an organizer if changes are required.",
+          );
+        }
+        const retryPayload = buildPayload(old);
+        const updated = await db.submission.updateMany({
+          where: { id: old.id, status: "DRAFT" },
+          data: retryPayload,
         });
+        if (updated.count === 0) {
+          throw new ApiError(
+            409,
+            "Final submission is already locked. Contact an organizer if changes are required.",
+          );
+        }
+        return { id: old.id, data: retryPayload.data };
+      }
+      throw err;
+    }
+  });
 
-    await tx.submissionVersion.create({
-      data: { submissionId: saved.id, data: mergedData },
+  try {
+    await db.submissionVersion.create({
+      data: { submissionId: savedId.id, data: savedId.data },
     });
+  } catch (verErr) {
+    console.warn("Submission version log skipped:", (verErr as Error)?.message);
+  }
 
-    const refreshed = await tx.team.findUnique({
+  const refreshed = await withDbRetry(() =>
+    db.team.findUnique({
       where: { id: team.id },
       include: teamFullInclude,
-    });
-    return refreshed ? serializeFinalTeam(refreshed, false) : null;
-  });
+    }),
+  );
+  return refreshed ? serializeFinalTeam(refreshed, false) : null;
 }
 
 /** Creates or updates a team and its submission links from the Final Admin Console. */

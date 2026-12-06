@@ -188,6 +188,7 @@ function parseImportText(text: string): ImportRow[] {
 
 export function FinalPortal({ data }: { data: PublicData }) {
   const [loading, setLoading] = useState(true);
+  const [dbConnected, setDbConnected] = useState(data.connected);
   const [datasetMode, setDatasetMode] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [team, setTeam] = useState<FinalTeam | null>(null);
@@ -200,7 +201,9 @@ export function FinalPortal({ data }: { data: PublicData }) {
   const loadState = useCallback(async () => {
     try {
       const res = await api("final/state");
-      setDatasetMode(Boolean(res.datasetMode || res.previewMode));
+      const dm = Boolean(res.datasetMode || res.previewMode);
+      setDatasetMode(dm);
+      setDbConnected(dm ? true : Boolean(res.connected ?? true));
       setIsAdmin(Boolean(res.isAdmin));
       setTeam(res.team || null);
       if (res.settings && typeof res.settings === "object") {
@@ -252,7 +255,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
 
   return (
     <main id="main" className="final-shell">
-      {!data.connected && !datasetMode && (
+      {!dbConnected && !datasetMode && (
         <div className="final-banner">
           <Notice
             message="Database connection is not active on this host. Live authentication and submissions require MongoDB Atlas."
@@ -298,7 +301,7 @@ export function FinalPortal({ data }: { data: PublicData }) {
         )
       ) : (
         <FinalAuthGate
-          canSubmit={data.connected || datasetMode}
+          canSubmit={dbConnected || datasetMode}
           onSuccess={({
             isAdmin: adminFlag,
             team: nextTeam,
